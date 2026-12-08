@@ -99,6 +99,41 @@ export async function getAgentTurns(sessionId) {
   });
 }
 
+export async function streamAgentMessage(sessionId, text, onEvent) {
+  const response = await fetch(
+    `/runtime/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/messages/stream`,
+    {
+      method: "POST",
+      headers: { [AGENT_HEADER]: API_VERSION, "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+      credentials: "same-origin",
+    },
+  );
+  if (!response.ok || !response.body) {
+    const payload = await response.text();
+    throw new ApiError(response.status, { error: { message: payload } });
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let index = buffer.indexOf("\n\n");
+    while (index >= 0) {
+      const block = buffer.slice(0, index);
+      buffer = buffer.slice(index + 2);
+      for (const line of block.split("\n")) {
+        if (line.startsWith("data: ")) {
+          onEvent(JSON.parse(line.slice(6)));
+        }
+      }
+      index = buffer.indexOf("\n\n");
+    }
+  }
+}
+
 export async function sendAgentMessage(sessionId, text) {
   return request(`/runtime/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/messages`, {
     method: "POST",

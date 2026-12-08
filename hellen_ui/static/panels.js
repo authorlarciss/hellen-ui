@@ -6,7 +6,7 @@ import {
   listAgentRoles,
   listAgentSessions,
   listEntities,
-  sendAgentMessage,
+  streamAgentMessage,
 } from "./api.js";
 
 const KIND_OPTIONS = [
@@ -469,12 +469,45 @@ export class AgentPanel extends Panel {
     input.disabled = true;
     send.disabled = true;
     this.showError("");
+    const messages = this.root.querySelector("#agent-messages");
+    let agentRow = null;
+    let agentText = null;
+    let frameLine = null;
+
     try {
-      await sendAgentMessage(this.current, text);
+      await streamAgentMessage(this.current, text, (event) => {
+        if (event.type === "user") {
+          messages.append(this.message(event.turn));
+        } else if (event.type === "delta") {
+          if (agentRow === null) {
+            agentRow = document.createElement("article");
+            agentRow.className = "message agent";
+            const meta = document.createElement("div");
+            meta.className = "meta";
+            meta.textContent = "agent · streaming";
+            agentText = document.createElement("div");
+            agentText.className = "message-text";
+            agentRow.append(meta, agentText);
+            messages.append(agentRow);
+          }
+          agentText.textContent += event.text;
+        } else if (event.type === "done") {
+          if (agentRow !== null) {
+            frameLine = document.createElement("div");
+            frameLine.className = "meta";
+            frameLine.textContent = `frame ${event.frame_id}`;
+            agentRow.append(frameLine);
+          }
+        } else if (event.type === "error") {
+          throw new Error(event.message || event.code || "stream error");
+        }
+        messages.scrollTop = messages.scrollHeight;
+      });
       input.value = "";
       await this.loadTurns();
     } catch (problem) {
       this.showError(`Отправка не удалась: ${problem.message ?? problem}`);
+      await this.loadTurns();
     } finally {
       this.busy = false;
       input.disabled = false;

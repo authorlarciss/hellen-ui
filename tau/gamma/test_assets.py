@@ -25,7 +25,9 @@ def test_panel_contract_and_readonly() -> None:
     assert "export class ArchivePanel extends Panel" in panels
     assert "export class AgentPanel extends Panel" in panels
     assert "readonly" in panels
-    assert "sendAgentMessage" in panels
+    assert "streamAgentMessage" in panels
+    assert "streamAgentMessage" in read("api.js")
+    assert "messages/stream" in read("api.js")
     assert "createAgentSession" in read("api.js")
     assert "createAgentSession" in panels
     assert "agent-create" in panels

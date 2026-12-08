@@ -91,6 +91,21 @@ class FakeAgent(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0"))
         body = json.loads(self.rfile.read(length) or b"{}")
         FakeAgent.posts.append({"path": self.path, "body": body})
+        if self.path.endswith("/messages/stream"):
+            payload = (
+                b'data: {"type":"user","turn":{"id":"t-1","author":"user","text":"hello"}}\n\n'
+                b'data: {"type":"delta","text":"echo: "}\n\n'
+                b'data: {"type":"delta","text":"hello"}\n\n'
+                b'data: {"type":"done","turn":{"id":"t-2","author":"agent","text":"echo: hello"},'
+                b'"frame_id":"sha256:test"}\n\n'
+            )
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("X-Agent-Api", "1")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         if self.path == "/api/v1/agent/sessions":
             if body.get("role") == "role-approval" and not body.get("approval_id"):
                 self._json(
@@ -320,6 +335,29 @@ def test_approval_proxy_flow(ui: Any) -> None:
         assert json.loads(response.read())["session"]["id"] == "s-2"
     finally:
         connection.close()
+
+
+def test_agent_stream_proxy(ui: Any) -> None:
+    server, _, _ = ui
+    port = server.server_address[1]
+    connection = HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        connection.request(
+            "POST",
+            "/runtime/api/v1/agent/sessions/s-1/messages/stream",
+            body=json.dumps({"text": "hello"}),
+            headers={"Content-Type": "application/json", "X-Agent-Api": "1"},
+        )
+        response = connection.getresponse()
+        assert response.status == 200
+        content_type = response.getheader("Content-Type") or ""
+        assert content_type.startswith("text/event-stream")
+        body = response.read().decode()
+    finally:
+        connection.close()
+    assert '"type":"user"' in body
+    assert '"type":"delta"' in body
+    assert '"type":"done"' in body
 
 
 def test_readonly_and_unknown(ui: Any) -> None:

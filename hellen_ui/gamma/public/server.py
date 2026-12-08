@@ -106,6 +106,7 @@ def make_handler(app: UIApp) -> type[BaseHTTPRequestHandler]:
                 backend="agent",
                 method="POST",
                 body=body,
+                stream=parsed.path.endswith("/messages/stream"),
             )
 
         def do_PUT(self) -> None:  # noqa: N802
@@ -171,6 +172,7 @@ def make_handler(app: UIApp) -> type[BaseHTTPRequestHandler]:
             backend: str,
             method: str = "GET",
             body: bytes | None = None,
+            stream: bool = False,
         ) -> None:
             path = parsed.path[len(prefix) :] if prefix else parsed.path
             target = base + path
@@ -185,6 +187,15 @@ def make_handler(app: UIApp) -> type[BaseHTTPRequestHandler]:
             request = Request(target, data=body, headers=headers, method=method)
             try:
                 with urlopen(request, timeout=PROXY_TIMEOUT) as response:  # noqa: S310
+                    if stream:
+                        self._send_stream(response.status, response.headers, api_header=api_header)
+                        while True:
+                            chunk = response.read(1024)
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                            self.wfile.flush()
+                        return
                     self._send(
                         response.status,
                         response.read(),
@@ -213,6 +224,15 @@ def make_handler(app: UIApp) -> type[BaseHTTPRequestHandler]:
                         }
                     },
                 )
+
+        def _send_stream(self, status: int, headers: Any, *, api_header: str) -> None:
+            self.send_response(status)
+            content_type = headers.get("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Content-Type", content_type)
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header(api_header, headers.get(api_header, API_VERSION))
+            self.send_header("Connection", "close")
+            self.end_headers()
 
         def _send(
             self,
