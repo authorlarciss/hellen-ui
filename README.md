@@ -37,7 +37,7 @@ uv run hellen-ui --agora http://127.0.0.1:8765 --agent http://127.0.0.1:8767
 ## Чего нет
 
 - стриминга — нужен следующий срез `hellen-agent`; модель подключается через
-  `--responder-command` рантайма;
+  `--responder-command` или `--responder http` рантайма;
 - UI-прокси держит общий токен; scopes/пользователи — позже;
 - approval на опасные send, а не только на создание сессии;
 - сохранённых `views` и `mirrors` — это следующий слой (см. `hellen-docs`);

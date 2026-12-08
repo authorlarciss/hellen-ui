@@ -76,7 +76,8 @@ UI не вызывает write-маршруты: их у Агоры нет (read
 ## Что дальше
 
 - `hellen-agent`: стриминг; модель подключается через `CommandResponder`
-  (`--responder-command`), чат идёт через HTTP; auth — Bearer-токен.
+  (`--responder-command`) или `HttpResponder` (`--responder http`), чат идёт
+  через HTTP; auth — Bearer-токен.
 - `hellen-desk`: та же фронтенд-часть в десктопной оболочке; браузер
   остаётся для быстрых проверок.
 - `views`/`mirrors`: сохранённые выборки и файловый экспорт — данные, не
