@@ -141,3 +141,50 @@ export async function sendAgentMessage(sessionId, text) {
     apiHeader: AGENT_HEADER,
   });
 }
+
+
+export async function getAgentLine(sessionId) {
+  return request(`/runtime/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/line`, {
+    apiHeader: AGENT_HEADER,
+  });
+}
+
+export async function setAgentLineTip(sessionId, tip) {
+  return request(`/runtime/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/line`, {
+    method: "POST",
+    body: { tip },
+    apiHeader: AGENT_HEADER,
+  });
+}
+
+export async function listAgentRangeSummaries(sessionId) {
+  return request(
+    `/runtime/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/range-summaries`,
+    { apiHeader: AGENT_HEADER },
+  );
+}
+
+export async function createAgentRangeSummary(sessionId, turns, ratio) {
+  return request(
+    `/runtime/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/range-summaries`,
+    {
+      method: "POST",
+      body: { turns, ratio },
+      apiHeader: AGENT_HEADER,
+    },
+  );
+}
+
+export async function editAgentTurn(sessionId, turnId, text) {
+  return request(
+    `/runtime/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(turnId)}/edit`,
+    { method: "POST", body: { text }, apiHeader: AGENT_HEADER },
+  );
+}
+
+export async function regenerateAgentTurn(sessionId, turnId) {
+  return request(
+    `/runtime/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(turnId)}/regenerate`,
+    { method: "POST", body: {}, apiHeader: AGENT_HEADER },
+  );
+}

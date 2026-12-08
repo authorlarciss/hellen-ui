@@ -1,11 +1,15 @@
 import {
   approveAgentApproval,
+  createAgentRangeSummary,
   createAgentSession,
+  getAgentLine,
   getAgentTurns,
   getEntity,
+  listAgentRangeSummaries,
   listAgentRoles,
   listAgentSessions,
   listEntities,
+  setAgentLineTip,
   streamAgentMessage,
 } from "./api.js";
 
@@ -234,6 +238,11 @@ export class AgentPanel extends Panel {
     this.current = null;
     this.busy = false;
     this.pending = null;
+    this.line = null;
+    this.allTurns = [];
+    this.selected = new Set();
+    this.summaries = [];
+    this.threshold = 12000;
   }
 
   async mount(root, context) {
@@ -258,6 +267,19 @@ export class AgentPanel extends Panel {
       </div>
       <div id="agent-sessions" class="session-list"></div>
       <div id="agent-session" class="muted">Сессия не выбрана</div>
+      <div id="agent-context" class="notice" hidden></div>
+      <div class="filters" id="agent-range-tools">
+        <label>Сжатие, %
+          <input id="agent-ratio" type="number" min="1" max="90" value="30">
+        </label>
+        <label>Порог, символов
+          <input id="agent-threshold" type="number" min="100" value="12000">
+        </label>
+        <button type="button" id="agent-summarize" disabled>Сжать выбранное</button>
+        <button type="button" id="agent-clear-selection">Сброс</button>
+        <span id="agent-selection" class="muted">диапазон не выбран</span>
+      </div>
+      <div id="agent-summaries" class="session-list"></div>
       <div id="agent-error" class="error" hidden></div>
       <div id="agent-messages" class="messages" aria-live="polite"></div>
       <div class="composer">
@@ -271,6 +293,16 @@ export class AgentPanel extends Panel {
     });
     this.root.querySelector("#agent-approve").addEventListener("click", () => {
       void this.approveAndCreate();
+    });
+    this.root.querySelector("#agent-summarize").addEventListener("click", () => {
+      void this.summarizeSelection();
+    });
+    this.root.querySelector("#agent-clear-selection").addEventListener("click", () => {
+      this.clearSelection();
+    });
+    this.root.querySelector("#agent-threshold").addEventListener("input", () => {
+      this.threshold = Number(this.root.querySelector("#agent-threshold").value) || 12000;
+      this.updateContext();
     });
     this.root.querySelector("#agent-send").addEventListener("click", () => {
       void this.send();
@@ -428,26 +460,59 @@ export class AgentPanel extends Panel {
     if (!this.current) return;
     const messages = this.root.querySelector("#agent-messages");
     messages.replaceChildren();
+    this.clearSelection();
     try {
-      const payload = await getAgentTurns(this.current);
-      for (const turn of payload.turns ?? []) {
-        messages.append(this.message(turn));
+      const [linePayload, turnsPayload, summariesPayload] = await Promise.all([
+        getAgentLine(this.current),
+        getAgentTurns(this.current),
+        listAgentRangeSummaries(this.current),
+      ]);
+      this.line = linePayload;
+      this.allTurns = turnsPayload.turns ?? [];
+      this.summaries = summariesPayload.summaries ?? [];
+      const byId = new Map(this.allTurns.map((turn) => [turn.id, turn]));
+      const lineTurns = (linePayload.turns ?? [])
+        .map((turnId) => byId.get(turnId))
+        .filter(Boolean);
+      if (lineTurns.length === 0) {
+        const empty = document.createElement("p");
+        empty.className = "muted";
+        empty.textContent = "В линии пока нет сообщений.";
+        messages.append(empty);
       }
+      lineTurns.forEach((turn, index) => {
+        messages.append(this.message(turn, index));
+      });
+      this.renderSummaries();
+      this.updateContext();
       messages.scrollTop = messages.scrollHeight;
     } catch (problem) {
       this.showError(`История недоступна: ${problem.message ?? problem}`);
     }
   }
 
-  message(turn) {
+  message(turn, index) {
     const row = document.createElement("article");
     row.className = `message ${turn.author}`;
+    row.dataset.turnId = turn.id;
+
     const meta = document.createElement("div");
     meta.className = "meta";
-    meta.textContent = `${turn.author} · ${turn.created_at}`;
+    const select = document.createElement("input");
+    select.type = "checkbox";
+    select.className = "range-select";
+    select.checked = this.selected.has(turn.id);
+    select.addEventListener("change", () => {
+      if (select.checked) this.selected.add(turn.id);
+      else this.selected.delete(turn.id);
+      this.updateSelection();
+    });
+    meta.append(select, ` ${index + 1}. ${turn.author} · ${turn.created_at}`);
+
     const text = document.createElement("div");
     text.className = "message-text";
     text.textContent = turn.text;
+
     row.append(meta, text);
     if (turn.frame_id) {
       const frame = document.createElement("div");
@@ -455,7 +520,130 @@ export class AgentPanel extends Panel {
       frame.textContent = `frame ${turn.frame_id}`;
       row.append(frame);
     }
+
+    const siblings = this.allTurns.filter((item) => item.parent_id === turn.parent_id);
+    if (siblings.length > 1) {
+      const branches = document.createElement("div");
+      branches.className = "meta";
+      branches.append("ветки: ");
+      siblings.forEach((sibling, branchIndex) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "session-button";
+        button.textContent = sibling.id === turn.id ? `● ${branchIndex + 1}` : `${branchIndex + 1}`;
+        button.title = sibling.text.slice(0, 120);
+        button.addEventListener("click", () => {
+          void this.setTip(sibling.id);
+        });
+        branches.append(button, " ");
+      });
+      row.append(branches);
+    }
     return row;
+  }
+
+  async setTip(turnId) {
+    if (!this.current) return;
+    this.showError("");
+    try {
+      await setAgentLineTip(this.current, turnId);
+      await this.loadTurns();
+    } catch (problem) {
+      this.showError(`Ветка не выбрана: ${problem.message ?? problem}`);
+    }
+  }
+
+  clearSelection() {
+    this.selected.clear();
+    this.root?.querySelectorAll(".range-select").forEach((box) => {
+      box.checked = false;
+    });
+    this.updateSelection();
+  }
+
+  updateSelection() {
+    const count = this.selected.size;
+    const label = this.root?.querySelector("#agent-selection");
+    const button = this.root?.querySelector("#agent-summarize");
+    if (label) {
+      label.textContent = count === 0 ? "диапазон не выбран" : `выбрано: ${count}`;
+    }
+    if (button) button.disabled = count === 0;
+  }
+
+  updateContext() {
+    const box = this.root?.querySelector("#agent-context");
+    if (!box) return;
+    const lineTurns = this.line?.turns ?? [];
+    const chars = this.allTurns
+      .filter((turn) => lineTurns.includes(turn.id))
+      .reduce((total, turn) => total + (turn.text?.length ?? 0), 0);
+    if (chars >= this.threshold) {
+      box.hidden = false;
+      box.textContent =
+        `Контекст линии: ${chars} символов, порог ${this.threshold}. ` +
+        "Выберите непрерывный диапазон и сожмите — автоматически не сжимается.";
+    } else {
+      box.hidden = true;
+      box.textContent = "";
+    }
+  }
+
+  renderSummaries() {
+    const list = this.root?.querySelector("#agent-summaries");
+    if (!list) return;
+    list.replaceChildren();
+    for (const summary of this.summaries) {
+      const card = document.createElement("article");
+      card.className = "card";
+      const title = document.createElement("h3");
+      title.textContent = `range summary · ${summary.ratio ?? "?"} · ${summary.turns.length} turns`;
+      const text = document.createElement("div");
+      text.className = "summary";
+      text.textContent = summary.text;
+      card.append(title, text);
+      if (summary.orphaned) {
+        const badgeNode = document.createElement("span");
+        badgeNode.className = "badge readonly";
+        badgeNode.textContent = "orphaned";
+        card.append(badgeNode);
+      }
+      list.append(card);
+    }
+  }
+
+  async summarizeSelection() {
+    if (!this.current || this.busy) return;
+    const lineIds = this.line?.turns ?? [];
+    const indices = lineIds
+      .map((turnId, index) => (this.selected.has(turnId) ? index : -1))
+      .filter((index) => index >= 0);
+    if (indices.length === 0) {
+      this.showError("Выберите диапазон в линии");
+      return;
+    }
+    const start = Math.min(...indices);
+    const end = Math.max(...indices);
+    if (indices.length !== end - start + 1) {
+      this.showError("Диапазон должен быть непрерывным");
+      return;
+    }
+    const ratio = Number(this.root.querySelector("#agent-ratio").value) / 100;
+    if (!(ratio > 0 && ratio < 1)) {
+      this.showError("Сжатие должно быть от 1 до 90%");
+      return;
+    }
+    const turns = lineIds.slice(start, end + 1);
+    this.showError("");
+    this.busy = true;
+    try {
+      await createAgentRangeSummary(this.current, turns, ratio);
+      await this.loadTurns();
+    } catch (problem) {
+      this.showError(`Выжимка не создана: ${problem.message ?? problem}`);
+    } finally {
+      this.busy = false;
+    }
   }
 
   async send() {

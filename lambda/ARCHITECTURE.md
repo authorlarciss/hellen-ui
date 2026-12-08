@@ -58,10 +58,14 @@
 - `ArchivePanel`: форма `kind`/`text`/`limit`, список карточек, детальная
   карточка с фасетами; состояние в query string.
 - `AgentPanel`: форма создания сессии (роль/каталог), список сессий,
-  история турнов, потоковая отправка (`streamAgentMessage`), `frame_id`; роли берутся из
-  `GET /roles`. При `409 approval_required` панель показывает `approval_id`
-  и кнопку «Одобрить и создать»: approve, затем повторный POST с
-  `approval_id`. При недоступном рантайме — ошибка и отключённый composer.
+  текущая линия (`GET /line`) с чекбоксами непрерывного диапазона,
+  sibling-ветки (`POST /line`), range summary
+  (`POST/GET /range-summaries`), порог контекста по символам
+  (уведомление, без автосжатия), потоковая отправка
+  (`streamAgentMessage`), `frame_id`; роли берутся из `GET /roles`.
+  При `409 approval_required` панель показывает `approval_id` и кнопку
+  «Одобрить и создать»: approve, затем повторный POST с `approval_id`.
+  При недоступном рантайме — ошибка и отключённый composer.
   Панель не пишет в архив, только в `/runtime`.
 - Все данные вставляются через `textContent`/DOM, а не `innerHTML` —
   пользовательские строки не становятся разметкой.

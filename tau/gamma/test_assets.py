@@ -44,3 +44,16 @@ def test_api_client_declares_version() -> None:
     assert "X-Agora-Api" in api
     assert "/api/v1/entities" in api
     assert "fetch(" in api
+
+
+def test_line_and_range_summary_controls() -> None:
+    panels = read("panels.js")
+    api = read("api.js")
+    assert "getAgentLine" in panels and "getAgentLine" in api
+    assert "setAgentLineTip" in panels and "setAgentLineTip" in api
+    assert "createAgentRangeSummary" in panels and "createAgentRangeSummary" in api
+    assert "listAgentRangeSummaries" in panels
+    assert "range-summaries" in api
+    assert "agent-range-tools" in panels
+    assert "summarizeSelection" in panels
+    assert "agent-context" in panels
