@@ -1,4 +1,4 @@
-import { getEntity, listEntities } from "./api.js";
+import { getAgentTurns, getEntity, listAgentSessions, listEntities, sendAgentMessage } from "./api.js";
 
 const KIND_OPTIONS = [
   ["", "все виды"],
@@ -222,7 +222,8 @@ export class ArchivePanel extends Panel {
 export class AgentPanel extends Panel {
   constructor() {
     super({ id: "agent", title: "Агент" });
-    this.session = null;
+    this.current = null;
+    this.busy = false;
   }
 
   async mount(root, context) {
@@ -230,30 +231,143 @@ export class AgentPanel extends Panel {
     this.root.innerHTML = `
       <div class="panel-head">
         <h2>Агент</h2>
-        <span class="badge readonly">readonly</span>
+        <span class="badge runtime">runtime</span>
       </div>
+      <div id="agent-sessions" class="session-list"></div>
       <div id="agent-session" class="muted">Сессия не выбрана</div>
-      <div class="notice">
-        Рантайм агента ещё не подключён. Панель уже отделена контрактом
-        <code>Panel</code>: сюда придёт чат, approvals и управление сессией.
-      </div>
+      <div id="agent-error" class="error" hidden></div>
+      <div id="agent-messages" class="messages" aria-live="polite"></div>
       <div class="composer">
-        <textarea id="agent-input" disabled placeholder="Чат появится после подключения hellen-agent"></textarea>
-        <button disabled>Отправить</button>
+        <textarea id="agent-input" disabled placeholder="Выберите сессию"></textarea>
+        <button id="agent-send" disabled>Отправить</button>
       </div>
     `;
+    this.root.querySelector("#agent-send").addEventListener("click", () => {
+      void this.send();
+    });
+    this.root.querySelector("#agent-input").addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        void this.send();
+      }
+    });
+    await this.loadSessions();
+  }
+
+  showError(message) {
+    const error = this.root?.querySelector("#agent-error");
+    if (!error) return;
+    error.hidden = message === "";
+    error.textContent = message;
+  }
+
+  async loadSessions() {
+    this.showError("");
+    const list = this.root.querySelector("#agent-sessions");
+    list.replaceChildren();
+    try {
+      const payload = await listAgentSessions();
+      const sessions = payload.sessions ?? [];
+      if (sessions.length === 0) {
+        const empty = document.createElement("p");
+        empty.className = "muted";
+        empty.textContent = "Сессий нет. Создайте через hellen-agent CLI.";
+        list.append(empty);
+        return;
+      }
+      for (const session of sessions) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "session-button";
+        button.textContent = `${session.id} · ${session.role} · rev=${session.role_rev ?? "—"}`;
+        button.addEventListener("click", () => {
+          void this.selectSession(session);
+        });
+        list.append(button);
+      }
+    } catch (problem) {
+      this.showError(`Рантайм недоступен: ${problem.message ?? problem}`);
+    }
+  }
+
+  async selectSession(value) {
+    const id = typeof value === "string" ? value : value?.id;
+    if (!id) return;
+    if (typeof value === "object" && value.kind && value.kind !== "session") {
+      this.showError(`Выбран ${value.kind}; выберите session`);
+      return;
+    }
+    this.current = id;
+    this.showError("");
+    this.root.querySelector("#agent-session").textContent = `Сессия ${id}`;
+    const input = this.root.querySelector("#agent-input");
+    const send = this.root.querySelector("#agent-send");
+    input.disabled = false;
+    send.disabled = false;
+    input.placeholder = "Сообщение агенту";
+    await this.loadTurns();
+  }
+
+  async loadTurns() {
+    if (!this.current) return;
+    const messages = this.root.querySelector("#agent-messages");
+    messages.replaceChildren();
+    try {
+      const payload = await getAgentTurns(this.current);
+      for (const turn of payload.turns ?? []) {
+        messages.append(this.message(turn));
+      }
+      messages.scrollTop = messages.scrollHeight;
+    } catch (problem) {
+      this.showError(`История недоступна: ${problem.message ?? problem}`);
+    }
+  }
+
+  message(turn) {
+    const row = document.createElement("article");
+    row.className = `message ${turn.author}`;
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    meta.textContent = `${turn.author} · ${turn.created_at}`;
+    const text = document.createElement("div");
+    text.className = "message-text";
+    text.textContent = turn.text;
+    row.append(meta, text);
+    if (turn.frame_id) {
+      const frame = document.createElement("div");
+      frame.className = "meta";
+      frame.textContent = `frame ${turn.frame_id}`;
+      row.append(frame);
+    }
+    return row;
+  }
+
+  async send() {
+    if (!this.current || this.busy) return;
+    const input = this.root.querySelector("#agent-input");
+    const send = this.root.querySelector("#agent-send");
+    const text = input.value.trim();
+    if (!text) return;
+
+    this.busy = true;
+    input.disabled = true;
+    send.disabled = true;
+    this.showError("");
+    try {
+      await sendAgentMessage(this.current, text);
+      input.value = "";
+      await this.loadTurns();
+    } catch (problem) {
+      this.showError(`Отправка не удалась: ${problem.message ?? problem}`);
+    } finally {
+      this.busy = false;
+      input.disabled = false;
+      send.disabled = false;
+      input.focus();
+    }
   }
 
   setSession(entity) {
-    if (!this.root) return;
-    const label = this.root.querySelector("#agent-session");
-    if (entity.kind !== "session") {
-      this.session = null;
-      label.textContent = `Выбран ${entity.kind} · ${entity.id}; выберите session`;
-      return;
-    }
-    this.session = entity;
-    const role = facetText(entity, "role", 120);
-    label.textContent = `Сессия ${entity.id}${role ? ` · роль ${role}` : ""}`;
+    void this.selectSession(entity);
   }
 }

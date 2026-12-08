@@ -25,7 +25,9 @@ def test_panel_contract_and_readonly() -> None:
     assert "export class ArchivePanel extends Panel" in panels
     assert "export class AgentPanel extends Panel" in panels
     assert "readonly" in panels
-    assert "hellen-agent" in panels
+    assert "sendAgentMessage" in panels
+    assert "runtime/api/v1" in read("api.js")
+    assert "X-Agent-Api" in read("api.js")
 
 
 def test_api_client_declares_version() -> None:

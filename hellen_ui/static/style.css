@@ -162,3 +162,37 @@ button:disabled, textarea:disabled { opacity: 0.55; cursor: not-allowed; }
   max-width: 90vw;
   z-index: 10;
 }
+
+.session-list {
+  display: grid;
+  gap: 0.35rem;
+  margin-bottom: 0.7rem;
+  max-height: 140px;
+  overflow: auto;
+}
+
+.session-button {
+  text-align: left;
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.messages {
+  display: grid;
+  gap: 0.5rem;
+  max-height: 320px;
+  overflow: auto;
+  margin: 0.7rem 0;
+}
+
+.message {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0.5rem 0.6rem;
+  background: var(--panel-2);
+}
+
+.message.user { border-left: 3px solid var(--accent); }
+.message.agent { border-left: 3px solid var(--good); }
+.message-text { margin-top: 0.25rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.badge.runtime { color: var(--warn); border-color: #5c4a1f; }

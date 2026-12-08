@@ -1,4 +1,4 @@
-"""tau/gamma: статический UI и прокси к Агоре."""
+"""tau/gamma: статический UI, прокси к Агоре и рантайму агента."""
 
 from __future__ import annotations
 
@@ -25,26 +25,31 @@ class FakeAgora(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         FakeAgora.seen.append((self.path, self.headers.get("X-Agora-Api")))
         if self.path.startswith("/api/v1/entities/s-1"):
-            payload = {
-                "id": "s-1",
-                "kind": "session",
-                "address": "hellen://axis/entity/s-1",
-                "rev": 1,
-                "readonly": True,
-                "facets": {"text": [{"kind": "text", "value": "hello"}]},
-            }
-            self._json(200, payload, etag='"r1"')
+            self._json(
+                200,
+                {
+                    "id": "s-1",
+                    "kind": "session",
+                    "address": "hellen://axis/entity/s-1",
+                    "rev": 1,
+                    "readonly": True,
+                    "facets": {"text": [{"kind": "text", "value": "hello"}]},
+                },
+                etag='"r1"',
+            )
             return
         if self.path.startswith("/api/v1/entities"):
-            payload = {
-                "api_version": "1",
-                "ids": ["s-1"],
-                "total": 1,
-                "limit": 50,
-                "offset": 0,
-                "entities": [{"id": "s-1", "kind": "session", "readonly": True}],
-            }
-            self._json(200, payload)
+            self._json(
+                200,
+                {
+                    "api_version": "1",
+                    "ids": ["s-1"],
+                    "total": 1,
+                    "limit": 50,
+                    "offset": 0,
+                    "entities": [{"id": "s-1", "kind": "session", "readonly": True}],
+                },
+            )
             return
         if self.path == "/api/v1/providers":
             self._json(200, {"available": [{"name": "ledger"}], "rejected": []})
@@ -65,6 +70,46 @@ class FakeAgora(BaseHTTPRequestHandler):
         return
 
 
+class FakeAgent(BaseHTTPRequestHandler):
+    seen: list[tuple[str, str | None]] = []
+    posts: list[dict[str, Any]] = []
+
+    def do_GET(self) -> None:  # noqa: N802
+        FakeAgent.seen.append((self.path, self.headers.get("X-Agent-Api")))
+        if self.path == "/api/v1/agent/sessions":
+            self._json(
+                200,
+                {"sessions": [{"id": "s-1", "role": "hellen://axis/entity/r", "role_rev": 1}]},
+            )
+            return
+        self._json(404, {"error": {"code": "not_found", "message": "fake"}})
+
+    def do_POST(self) -> None:  # noqa: N802
+        length = int(self.headers.get("Content-Length", "0"))
+        body = json.loads(self.rfile.read(length) or b"{}")
+        FakeAgent.posts.append({"path": self.path, "body": body})
+        self._json(
+            200,
+            {
+                "session_id": "s-1",
+                "user": {"id": "t-1", "author": "user", "text": body.get("text")},
+                "agent": {"id": "t-2", "author": "agent", "text": f"echo: {body.get('text')}"},
+                "frame_id": "sha256:test",
+            },
+        )
+
+    def _json(self, status: int, body: dict[str, Any]) -> None:
+        payload = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+        return
+
+
 def start(server: ThreadingHTTPServer) -> threading.Thread:
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -74,22 +119,27 @@ def start(server: ThreadingHTTPServer) -> threading.Thread:
 @pytest.fixture()
 def ui() -> Any:
     FakeAgora.seen = []
+    FakeAgent.seen = []
+    FakeAgent.posts = []
     agora = ThreadingHTTPServer(("127.0.0.1", 0), FakeAgora)
+    agent = ThreadingHTTPServer(("127.0.0.1", 0), FakeAgent)
     agora_thread = start(agora)
+    agent_thread = start(agent)
     app = build_app(
         agora_url=f"http://127.0.0.1:{agora.server_address[1]}",
+        agent_url=f"http://127.0.0.1:{agent.server_address[1]}",
         static_dir=STATIC,
     )
     server = serve(app, port=0)
     ui_thread = start(server)
     try:
-        yield server, agora
+        yield server, agora, agent
     finally:
-        for item in (server, agora):
+        for item in (server, agora, agent):
             item.shutdown()
             item.server_close()
-        ui_thread.join(timeout=5)
-        agora_thread.join(timeout=5)
+        for thread in (ui_thread, agora_thread, agent_thread):
+            thread.join(timeout=5)
 
 
 def get(port: int, path: str) -> tuple[int, dict[str, str], bytes]:
@@ -101,7 +151,7 @@ def get(port: int, path: str) -> tuple[int, dict[str, str], bytes]:
 
 
 def test_static_health_and_assets(ui: Any) -> None:
-    server, _ = ui
+    server, _, _ = ui
     port = server.server_address[1]
 
     status, headers, body = get(port, "/")
@@ -120,7 +170,7 @@ def test_static_health_and_assets(ui: Any) -> None:
 
 
 def test_proxy_entities_and_header(ui: Any) -> None:
-    server, _ = ui
+    server, _, _ = ui
     port = server.server_address[1]
     status, headers, body = get(port, "/api/v1/entities?kind=session&text=hello")
     assert status == 200
@@ -130,7 +180,7 @@ def test_proxy_entities_and_header(ui: Any) -> None:
 
 
 def test_proxy_detail_forwards_etag(ui: Any) -> None:
-    server, _ = ui
+    server, _, _ = ui
     port = server.server_address[1]
     status, headers, body = get(port, "/api/v1/entities/s-1")
     assert status == 200
@@ -138,8 +188,38 @@ def test_proxy_detail_forwards_etag(ui: Any) -> None:
     assert json.loads(body)["id"] == "s-1"
 
 
+def test_agent_proxy_get_and_post(ui: Any) -> None:
+    server, _, _ = ui
+    port = server.server_address[1]
+
+    status, headers, body = get(port, "/runtime/api/v1/agent/sessions")
+    assert status == 200
+    assert headers["X-Agent-Api"] == "1"
+    assert json.loads(body)["sessions"][0]["id"] == "s-1"
+    assert FakeAgent.seen[-1] == ("/api/v1/agent/sessions", "1")
+
+    connection = HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        connection.request(
+            "POST",
+            "/runtime/api/v1/agent/sessions/s-1/messages",
+            body=json.dumps({"text": "hello"}),
+            headers={"Content-Type": "application/json", "X-Agent-Api": "1"},
+        )
+        response = connection.getresponse()
+        payload = json.loads(response.read())
+        assert response.status == 200
+        assert payload["agent"]["text"] == "echo: hello"
+    finally:
+        connection.close()
+    assert FakeAgent.posts[-1] == {
+        "path": "/api/v1/agent/sessions/s-1/messages",
+        "body": {"text": "hello"},
+    }
+
+
 def test_readonly_and_unknown(ui: Any) -> None:
-    server, _ = ui
+    server, _, _ = ui
     port = server.server_address[1]
     connection = HTTPConnection("127.0.0.1", port, timeout=5)
     try:
@@ -155,7 +235,7 @@ def test_readonly_and_unknown(ui: Any) -> None:
 
 
 def test_static_traversal_is_rejected(ui: Any) -> None:
-    server, _ = ui
+    server, _, _ = ui
     port = server.server_address[1]
     connection = HTTPConnection("127.0.0.1", port, timeout=5)
     try:

@@ -1,4 +1,5 @@
-const API_HEADER = "X-Agora-Api";
+const AGORA_HEADER = "X-Agora-Api";
+const AGENT_HEADER = "X-Agent-Api";
 const API_VERSION = "1";
 
 export class ApiError extends Error {
@@ -11,24 +12,32 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path) {
+async function request(path, { method = "GET", body = null, apiHeader = AGORA_HEADER } = {}) {
+  const headers = { [apiHeader]: API_VERSION };
+  let payload = null;
+  if (body !== null) {
+    headers["Content-Type"] = "application/json";
+    payload = JSON.stringify(body);
+  }
   const response = await fetch(path, {
-    headers: { [API_HEADER]: API_VERSION },
+    method,
+    headers,
+    body: payload,
     credentials: "same-origin",
   });
   const text = await response.text();
-  let payload = null;
+  let data = null;
   if (text) {
     try {
-      payload = JSON.parse(text);
+      data = JSON.parse(text);
     } catch {
-      payload = { error: { code: "bad_json", message: text.slice(0, 300) } };
+      data = { error: { code: "bad_json", message: text.slice(0, 300) } };
     }
   }
   if (!response.ok) {
-    throw new ApiError(response.status, payload);
+    throw new ApiError(response.status, data);
   }
-  return payload;
+  return data;
 }
 
 export async function listEntities({ kind = "", text = "", limit = 50, offset = 0 } = {}) {
@@ -50,4 +59,26 @@ export async function getProviders() {
 
 export async function getSchema() {
   return request("/api/v1/schema");
+}
+
+export async function listAgentSessions() {
+  return request("/runtime/api/v1/agent/sessions", { apiHeader: AGENT_HEADER });
+}
+
+export async function listAgentRoles() {
+  return request("/runtime/api/v1/agent/roles", { apiHeader: AGENT_HEADER });
+}
+
+export async function getAgentTurns(sessionId) {
+  return request(`/runtime/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/turns`, {
+    apiHeader: AGENT_HEADER,
+  });
+}
+
+export async function sendAgentMessage(sessionId, text) {
+  return request(`/runtime/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/messages`, {
+    method: "POST",
+    body: { text },
+    apiHeader: AGENT_HEADER,
+  });
 }

@@ -1,7 +1,8 @@
-"""Локальный сервер UI: статика + same-origin прокси `/api/v1` к Агоре.
+"""Локальный сервер UI: статика, прокси `/api/v1` и `/runtime/api/v1`.
 
-Прокси убирает CORS: браузер говорит с UI на одном origin, UI — с Агорой.
-Сервер только читает: не-GET запросы отвергаются, запись остаётся в Агоре.
+Прокси убирает CORS: браузер говорит с UI на одном origin, UI — с Агорой
+(архив, только GET) и рантаймом агента (сессии/чат, POST). Архив остаётся
+readonly; запись идёт только в явный runtime-префикс.
 """
 
 from __future__ import annotations
@@ -20,15 +21,20 @@ from hellen_ui.gamma.public.app import UIApp
 
 logger = logging.getLogger(__name__)
 
-#: Заголовок версии API, который UI объявляет Агоре.
+#: Заголовок версии API Агоры.
 API_HEADER = "X-Agora-Api"
+#: Заголовок версии API рантайма.
+AGENT_HEADER = "X-Agent-Api"
 API_VERSION = "1"
 
-#: Таймаут запроса к Агоре, секунды.
-AGORA_TIMEOUT = 10.0
+#: Таймаут запроса к бэкендам, секунды.
+PROXY_TIMEOUT = 10.0
 
-#: Какие заголовки пробрасывать Агоре.
-FORWARD_HEADERS = frozenset({"accept", "x-agora-api"})
+#: Максимальный размер тела сообщения.
+MAX_BODY = 1 << 20
+
+#: Какие заголовки пробрасывать.
+FORWARD_HEADERS = frozenset({"accept", "content-type", "x-agora-api", "x-agent-api"})
 
 
 def _content_type(path: Path) -> str:
@@ -53,8 +59,23 @@ def make_handler(app: UIApp) -> type[BaseHTTPRequestHandler]:
             if parsed.path == "/health":
                 self._json(200, {"status": "ok", "ui": "1"})
                 return
+            if parsed.path.startswith("/runtime/api/v1"):
+                self._proxy(
+                    parsed,
+                    base=self.ui.agent_url,
+                    prefix="/runtime",
+                    api_header=AGENT_HEADER,
+                    backend="agent",
+                )
+                return
             if parsed.path.startswith("/api/v1"):
-                self._proxy(parsed)
+                self._proxy(
+                    parsed,
+                    base=self.ui.agora_url,
+                    prefix="",
+                    api_header=API_HEADER,
+                    backend="agora",
+                )
                 return
             if parsed.path == "/":
                 self._file(self.ui.static_dir / "index.html")
@@ -69,7 +90,23 @@ def make_handler(app: UIApp) -> type[BaseHTTPRequestHandler]:
             self._json(404, {"error": {"code": "not_found", "message": "unknown path"}})
 
         def do_POST(self) -> None:  # noqa: N802
-            self._readonly()
+            parsed = urlsplit(self.path)
+            if not parsed.path.startswith("/runtime/api/v1"):
+                self._readonly()
+                return
+            body = self._body()
+            if body is None:
+                self._json(400, {"error": {"code": "bad_request", "message": "json body required"}})
+                return
+            self._proxy(
+                parsed,
+                base=self.ui.agent_url,
+                prefix="/runtime",
+                api_header=AGENT_HEADER,
+                backend="agent",
+                method="POST",
+                body=body,
+            )
 
         def do_PUT(self) -> None:  # noqa: N802
             self._readonly()
@@ -83,8 +120,25 @@ def make_handler(app: UIApp) -> type[BaseHTTPRequestHandler]:
         def _readonly(self) -> None:
             self._json(
                 405,
-                {"error": {"code": "readonly", "message": "ui is read-only; write via runtime"}},
+                {
+                    "error": {
+                        "code": "readonly",
+                        "message": "archive is read-only; write via runtime",
+                    }
+                },
             )
+
+        def _body(self) -> bytes | None:
+            length = self.headers.get("Content-Length")
+            if length is None:
+                return None
+            try:
+                size = int(length)
+            except ValueError:
+                return None
+            if size < 0 or size > MAX_BODY:
+                return None
+            return self.rfile.read(size)
 
         def _static(self, path: str) -> None:
             relative = unquote(path[len("/static/") :])
@@ -107,28 +161,42 @@ def make_handler(app: UIApp) -> type[BaseHTTPRequestHandler]:
             self.end_headers()
             self.wfile.write(payload)
 
-        def _proxy(self, parsed: Any) -> None:
-            target = self.ui.agora_url + parsed.path
+        def _proxy(
+            self,
+            parsed: Any,
+            *,
+            base: str,
+            prefix: str,
+            api_header: str,
+            backend: str,
+            method: str = "GET",
+            body: bytes | None = None,
+        ) -> None:
+            path = parsed.path[len(prefix) :] if prefix else parsed.path
+            target = base + path
             if parsed.query:
                 target += "?" + parsed.query
             headers: dict[str, str] = {
                 key: value for key, value in self.headers.items() if key.lower() in FORWARD_HEADERS
             }
-            headers.setdefault(API_HEADER, API_VERSION)
-            request = Request(target, headers=headers, method="GET")
+            headers.setdefault(api_header, API_VERSION)
+            request = Request(target, data=body, headers=headers, method=method)
             try:
-                with urlopen(request, timeout=AGORA_TIMEOUT) as response:  # noqa: S310
-                    body = response.read()
-                    self._send(response.status, body, response.headers)
+                with urlopen(request, timeout=PROXY_TIMEOUT) as response:  # noqa: S310
+                    self._send(
+                        response.status,
+                        response.read(),
+                        response.headers,
+                        api_header=api_header,
+                    )
             except HTTPError as error:
-                body = error.read()
-                self._send(error.code, body, error.headers)
+                self._send(error.code, error.read(), error.headers, api_header=api_header)
             except URLError as error:
                 self._json(
                     502,
                     {
                         "error": {
-                            "code": "agora_unavailable",
+                            "code": f"{backend}_unavailable",
                             "message": str(error.reason),
                         }
                     },
@@ -136,17 +204,29 @@ def make_handler(app: UIApp) -> type[BaseHTTPRequestHandler]:
             except TimeoutError:
                 self._json(
                     504,
-                    {"error": {"code": "agora_timeout", "message": "agora did not answer"}},
+                    {
+                        "error": {
+                            "code": f"{backend}_timeout",
+                            "message": f"{backend} did not answer",
+                        }
+                    },
                 )
 
-        def _send(self, status: int, body: bytes, headers: Any) -> None:
+        def _send(
+            self,
+            status: int,
+            body: bytes,
+            headers: Any,
+            *,
+            api_header: str,
+        ) -> None:
             self.send_response(status)
             content_type = headers.get("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Type", content_type)
             etag = headers.get("ETag")
             if etag is not None:
                 self.send_header("ETag", etag)
-            self.send_header(API_HEADER, headers.get(API_HEADER, API_VERSION))
+            self.send_header(api_header, headers.get(api_header, API_VERSION))
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -172,4 +252,12 @@ def serve(app: UIApp, host: str = "127.0.0.1", port: int = 8766) -> ThreadingHTT
     return server
 
 
-__all__ = ["AGORA_TIMEOUT", "API_HEADER", "API_VERSION", "make_handler", "serve"]
+__all__ = [
+    "AGENT_HEADER",
+    "API_HEADER",
+    "API_VERSION",
+    "MAX_BODY",
+    "PROXY_TIMEOUT",
+    "make_handler",
+    "serve",
+]
