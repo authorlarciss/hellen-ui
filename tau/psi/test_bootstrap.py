@@ -1,0 +1,30 @@
+"""tau/psi: сборка UI и проверка конфигурации."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from hellen_ui.psi.bootstrap import build_app, build_application
+
+
+def test_build_app_defaults() -> None:
+    app = build_app(agora_url="http://127.0.0.1:8765")
+    assert app.static_dir.name == "static"
+    assert app.agora_url == "http://127.0.0.1:8765"
+
+
+def test_build_application_alias(tmp_path: Path) -> None:
+    static = tmp_path / "static"
+    static.mkdir()
+    app = build_application(agora_url="http://localhost:1/", static_dir=static)
+    assert app.agora_url == "http://localhost:1"
+    assert app.static_dir == static.resolve()
+
+
+def test_bad_agora_url(tmp_path: Path) -> None:
+    static = tmp_path / "static"
+    static.mkdir()
+    with pytest.raises(ValueError, match="http"):
+        build_app(agora_url="not-a-url", static_dir=static)

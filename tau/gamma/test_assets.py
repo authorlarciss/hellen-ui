@@ -1,0 +1,35 @@
+"""tau/gamma: статический бандл — панели, API-контракт, readonly."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+STATIC = Path(__file__).resolve().parents[2] / "hellen_ui" / "static"
+
+
+def read(name: str) -> str:
+    return (STATIC / name).read_text(encoding="utf-8")
+
+
+def test_index_has_both_panels() -> None:
+    index = read("index.html")
+    assert 'id="archive-panel"' in index
+    assert 'id="agent-panel"' in index
+    assert "/static/app.js" in index
+    assert "http://" not in index and "https://" not in index
+
+
+def test_panel_contract_and_readonly() -> None:
+    panels = read("panels.js")
+    assert "export class Panel" in panels
+    assert "export class ArchivePanel extends Panel" in panels
+    assert "export class AgentPanel extends Panel" in panels
+    assert "readonly" in panels
+    assert "hellen-agent" in panels
+
+
+def test_api_client_declares_version() -> None:
+    api = read("api.js")
+    assert "X-Agora-Api" in api
+    assert "/api/v1/entities" in api
+    assert "fetch(" in api

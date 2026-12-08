@@ -1,0 +1,180 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hellen-ui"
+dynamic = ["version"]
+description = "hellen-ui — проекция Hellenic: архив и панель агентов"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "ruff>=0.6",
+    "mypy>=1.10",
+    "pytest>=8.0",
+    "pytest-cov>=5.0",
+    "pytest-asyncio>=0.24",
+    "import-linter>=2.0",
+]
+
+[tool.setuptools.dynamic]
+version = { attr = "hellen_ui.mu.public.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["hellen_ui*"]
+
+[tool.setuptools.package-data]
+"*" = ["py.typed"]
+"hellen_ui" = ["static/*"]
+
+# Манифест модуля: модули выводятся из дерева и сверяются с этим списком.
+[tool.hellen]
+name = "hellen-ui"
+domain = "ui"
+primary_role = "gamma"
+modules = ["alpha", "beta", "delta", "epsilon", "gamma", "iota", "mu", "sigma", "zeta", "psi"]
+provides = []
+consumes = ["IAgoraApi"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+src = [".", "tau"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "C4", "SIM"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["hellen_ui"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+mypy_path = ["."]
+show_error_codes = true
+pretty = true
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+addopts = "-ra -q"
+testpaths = ["tau"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+
+[tool.importlinter]
+root_package = "hellen_ui"
+include_external_packages = false
+
+[[tool.importlinter.contracts]]
+name = "Модули независимы"
+type = "independence"
+modules = [
+    "hellen_ui.alpha",
+    "hellen_ui.beta",
+    "hellen_ui.delta",
+    "hellen_ui.epsilon",
+    "hellen_ui.gamma",
+    "hellen_ui.iota",
+    "hellen_ui.mu",
+    "hellen_ui.sigma",
+    "hellen_ui.zeta"
+]
+ignore_imports = [
+    "hellen_ui.psi.contracts.** -> hellen_ui.gamma.**",
+    "hellen_ui.psi.contracts.** -> hellen_ui.mu.**",
+    "hellen_ui.psi.contracts.** -> hellen_ui.sigma.**"
+]
+unmatched_ignore_imports_alerting = "error"
+
+[[tool.importlinter.contracts]]
+name = "Psi и main не импортируют _internal напрямую"
+type = "forbidden"
+source_modules = [
+    "hellen_ui.psi",
+    "hellen_ui.main",
+]
+forbidden_modules = [
+    "hellen_ui.alpha._internal",
+    "hellen_ui.beta._internal",
+    "hellen_ui.delta._internal",
+    "hellen_ui.epsilon._internal",
+    "hellen_ui.gamma._internal",
+    "hellen_ui.iota._internal",
+    "hellen_ui.mu._internal",
+    "hellen_ui.sigma._internal",
+    "hellen_ui.zeta._internal"
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Public не импортирует _internal (кроме resolver)"
+type = "forbidden"
+source_modules = [
+    "hellen_ui.alpha.public",
+    "hellen_ui.beta.public",
+    "hellen_ui.delta.public",
+    "hellen_ui.epsilon.public",
+    "hellen_ui.gamma.public",
+    "hellen_ui.iota.public",
+    "hellen_ui.mu.public",
+    "hellen_ui.sigma.public",
+    "hellen_ui.zeta.public"
+]
+forbidden_modules = [
+    "hellen_ui.alpha._internal",
+    "hellen_ui.beta._internal",
+    "hellen_ui.delta._internal",
+    "hellen_ui.epsilon._internal",
+    "hellen_ui.gamma._internal",
+    "hellen_ui.iota._internal",
+    "hellen_ui.mu._internal",
+    "hellen_ui.sigma._internal",
+    "hellen_ui.zeta._internal"
+]
+ignore_imports = [
+    "hellen_ui.sigma.public.resolver -> hellen_ui.sigma._internal.setup",
+]
+unmatched_ignore_imports_alerting = "error"
+
+[[tool.importlinter.contracts]]
+name = "Zeta._internal не импортируется никем"
+type = "forbidden"
+source_modules = [
+    "hellen_ui.alpha",
+    "hellen_ui.beta",
+    "hellen_ui.delta",
+    "hellen_ui.epsilon",
+    "hellen_ui.gamma",
+    "hellen_ui.iota",
+    "hellen_ui.mu",
+    "hellen_ui.sigma",
+    "hellen_ui.zeta",
+    "hellen_ui.psi",
+    "hellen_ui.main"
+]
+forbidden_modules = [
+    "hellen_ui.zeta._internal",
+]
+
+[[tool.importlinter.contracts]]
+name = "main импортирует только psi"
+type = "forbidden"
+source_modules = ["hellen_ui.main"]
+forbidden_modules = [
+    "hellen_ui.alpha",
+    "hellen_ui.beta",
+    "hellen_ui.delta",
+    "hellen_ui.epsilon",
+    "hellen_ui.gamma",
+    "hellen_ui.iota",
+    "hellen_ui.mu",
+    "hellen_ui.sigma",
+    "hellen_ui.zeta"
+]
+allow_indirect_imports = true

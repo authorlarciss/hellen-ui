@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+build/
+dist/
+*.egg-info/
+
+# Инструменты
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+.import_linter_cache/
+.cache/
+
+# Среда
+.env
+
+# Рабочий след экосистемы: заметки и кэши живут здесь, в git не идут
+.hellen/
