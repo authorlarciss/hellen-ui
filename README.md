@@ -36,8 +36,8 @@ uv run hellen-ui --agora http://127.0.0.1:8765 --agent http://127.0.0.1:8767
 
 ## Чего нет
 
-- настоящего SSE от модели — echo/command/HTTP responders рантайма пока
-  отдают один кусок; модель подключается через `--responder-command` или
+- CommandResponder пока отдаёт один кусок; HttpResponder уже отдаёт
+  настоящий SSE; модель подключается через `--responder-command` или
   `--responder http`;
 - UI-прокси держит общий токен; scopes/пользователи — позже;
 - approval на опасные send, а не только на создание сессии;

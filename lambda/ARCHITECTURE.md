@@ -77,7 +77,7 @@ UI не вызывает write-маршруты: их у Агоры нет (read
 
 ## Что дальше
 
-- `hellen-agent`: настоящий SSE от модели; echo/command/HTTP пока отдают
+- `hellen-agent`: HttpResponder отдаёт настоящий SSE модели; command —
   один кусок. Модель — `CommandResponder`/`HttpResponder`, чат идёт через
   HTTP; auth — Bearer-токен.
 - `hellen-desk`: та же фронтенд-часть в десктопной оболочке; браузер
