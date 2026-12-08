@@ -433,6 +433,9 @@ export class AgentPanel extends Panel {
         });
         list.append(button);
       }
+      if (!this.current) {
+        await this.selectSession(sessions[0]);
+      }
     } catch (problem) {
       this.showError(`Рантайм недоступен: ${problem.message ?? problem}`);
     }
