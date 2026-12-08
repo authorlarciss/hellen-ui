@@ -57,3 +57,17 @@ def test_line_and_range_summary_controls() -> None:
     assert "agent-range-tools" in panels
     assert "summarizeSelection" in panels
     assert "agent-context" in panels
+
+
+def test_chat_first_shell_and_click_guard() -> None:
+    index = read("index.html")
+    app = read("app.js")
+    panels = read("panels.js")
+    assert 'data-view="chat"' in index
+    assert 'data-view="archive"' in index
+    assert "switchView" in app
+    assert 'entity.kind !== "session"' in app
+    assert "chatView.hidden" in app
+    assert "this.selecting" in panels
+    assert "problem?.status === 429" in panels
+    assert "Слишком много запросов" in panels

@@ -26,16 +26,39 @@ window.addEventListener("unhandledrejection", (event) => {
 const agentPanel = new AgentPanel();
 const archivePanel = new ArchivePanel();
 
+const chatView = document.querySelector("#agent-panel");
+const archiveView = document.querySelector("#archive-panel");
+const viewButtons = Array.from(document.querySelectorAll("[data-view]"));
+
+function switchView(name) {
+  const archive = name === "archive";
+  chatView.hidden = archive;
+  archiveView.hidden = !archive;
+  for (const button of viewButtons) {
+    button.classList.toggle("active", button.dataset.view === name);
+  }
+  if (archive) void archivePanel.load();
+  else agentPanel.focusComposer();
+}
+
 const context = {
   status: setStatus,
-  onSelect: (entity) => agentPanel.setSession(entity),
+  onSelect: (entity) => {
+    if (entity.kind !== "session") return;
+    switchView("chat");
+    agentPanel.setSession(entity);
+  },
   onError: showToast,
 };
 
-await archivePanel.mount(document.querySelector("#archive-panel"), context);
-await agentPanel.mount(document.querySelector("#agent-panel"), context);
+for (const button of viewButtons) {
+  button.addEventListener("click", () => switchView(button.dataset.view));
+}
 
-void archivePanel.load();
+await archivePanel.mount(archiveView, context);
+await agentPanel.mount(chatView, context);
+
+switchView("chat");
 
 getProviders()
   .then((payload) => {

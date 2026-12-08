@@ -239,6 +239,8 @@ export class AgentPanel extends Panel {
     this.busy = false;
     this.pending = null;
     this.line = null;
+    this.selecting = false;
+    this.lastLoadError = false;
     this.allTurns = [];
     this.selected = new Set();
     this.summaries = [];
@@ -437,7 +439,7 @@ export class AgentPanel extends Panel {
         await this.selectSession(sessions[0]);
       }
     } catch (problem) {
-      this.showError(`Рантайм недоступен: ${problem.message ?? problem}`);
+      this.showError(this.errorText("Рантайм недоступен", problem));
     }
   }
 
@@ -445,10 +447,13 @@ export class AgentPanel extends Panel {
     const id = typeof value === "string" ? value : value?.id;
     if (!id) return;
     if (typeof value === "object" && value.kind && value.kind !== "session") {
-      this.showError(`Выбран ${value.kind}; выберите session`);
       return;
     }
+    if (this.selecting) return;
+    if (this.current === id && !this.lastLoadError) return;
+    this.selecting = true;
     this.current = id;
+    this.lastLoadError = false;
     this.showError("");
     this.root.querySelector("#agent-session").textContent = `Сессия ${id}`;
     const input = this.root.querySelector("#agent-input");
@@ -456,7 +461,11 @@ export class AgentPanel extends Panel {
     input.disabled = false;
     send.disabled = false;
     input.placeholder = "Сообщение агенту";
-    await this.loadTurns();
+    try {
+      await this.loadTurns();
+    } finally {
+      this.selecting = false;
+    }
   }
 
   async loadTurns() {
@@ -490,8 +499,16 @@ export class AgentPanel extends Panel {
       this.updateContext();
       messages.scrollTop = messages.scrollHeight;
     } catch (problem) {
-      this.showError(`История недоступна: ${problem.message ?? problem}`);
+      this.lastLoadError = true;
+      this.showError(this.errorText("История недоступна", problem));
     }
+  }
+
+  errorText(prefix, problem) {
+    if (problem?.status === 429) {
+      return "Слишком много запросов. Подожди пару секунд.";
+    }
+    return `${prefix}: ${problem?.message ?? problem}`;
   }
 
   message(turn, index) {
@@ -713,6 +730,11 @@ export class AgentPanel extends Panel {
       send.disabled = false;
       input.focus();
     }
+  }
+
+  focusComposer() {
+    const input = this.root?.querySelector("#agent-input");
+    if (input && !input.disabled) input.focus();
   }
 
   setSession(entity) {

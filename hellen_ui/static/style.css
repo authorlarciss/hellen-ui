@@ -42,14 +42,28 @@ body {
 
 .layout {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(320px, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
   padding: 1rem;
   align-items: start;
+  max-width: 1100px;
+  margin: 0 auto;
 }
 
-@media (max-width: 900px) {
-  .layout { grid-template-columns: 1fr; }
+.view-nav {
+  display: flex;
+  gap: 0.35rem;
+  margin-left: auto;
+}
+
+.view-nav button {
+  padding: 0.3rem 0.7rem;
+  font-size: 0.85rem;
+}
+
+.view-nav button.active {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .panel {

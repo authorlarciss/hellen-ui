@@ -8,13 +8,17 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">Hellen <span>архив</span></div>
+    <div class="brand">Hellen <span>agent</span></div>
+    <nav class="view-nav" aria-label="Разделы">
+      <button type="button" data-view="chat" class="active">Чат</button>
+      <button type="button" data-view="archive">Архив</button>
+    </nav>
     <div id="status" class="status" role="status">подключаюсь к Агоре…</div>
   </header>
 
   <main class="layout">
-    <section id="archive-panel" class="panel archive" aria-label="Архив"></section>
-    <aside id="agent-panel" class="panel agent" aria-label="Агент"></aside>
+    <section id="agent-panel" class="panel agent" aria-label="Чат"></section>
+    <section id="archive-panel" class="panel archive" aria-label="Архив" hidden></section>
   </main>
 
   <div id="toast" class="toast" hidden></div>
