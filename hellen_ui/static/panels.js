@@ -497,6 +497,14 @@ export class AgentPanel extends Panel {
             frameLine.className = "meta";
             frameLine.textContent = `frame ${event.frame_id}`;
             agentRow.append(frameLine);
+            if (event.usage) {
+              const tokens = document.createElement("div");
+              tokens.className = "meta";
+              tokens.textContent =
+                `tokens ${event.usage.total_tokens} ` +
+                `(${event.usage.prompt_tokens}+${event.usage.completion_tokens})`;
+              agentRow.append(tokens);
+            }
           }
         } else if (event.type === "error") {
           throw new Error(event.message || event.code || "stream error");
