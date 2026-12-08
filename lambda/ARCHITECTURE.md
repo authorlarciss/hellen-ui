@@ -39,6 +39,8 @@
 - `GET /runtime/api/v1/*` и `POST /runtime/api/v1/*` — прокси на рантайм,
   заголовок `X-Agent-Api: 1`; если задан `agent_token`, добавляется
   `Authorization: Bearer ...`;
+- `POST /runtime/api/v1/*/messages/stream` — потоковый прокси SSE без
+  буферизации;
 - `GET /health` — `{"status":"ok"}`;
 - POST вне `/runtime` и любой PUT/PATCH/DELETE — `405 readonly`.
 
@@ -56,7 +58,7 @@
 - `ArchivePanel`: форма `kind`/`text`/`limit`, список карточек, детальная
   карточка с фасетами; состояние в query string.
 - `AgentPanel`: форма создания сессии (роль/каталог), список сессий,
-  история турнов, отправка сообщений, `frame_id`; роли берутся из
+  история турнов, потоковая отправка (`streamAgentMessage`), `frame_id`; роли берутся из
   `GET /roles`. При `409 approval_required` панель показывает `approval_id`
   и кнопку «Одобрить и создать»: approve, затем повторный POST с
   `approval_id`. При недоступном рантайме — ошибка и отключённый composer.
@@ -75,9 +77,9 @@ UI не вызывает write-маршруты: их у Агоры нет (read
 
 ## Что дальше
 
-- `hellen-agent`: стриминг; модель подключается через `CommandResponder`
-  (`--responder-command`) или `HttpResponder` (`--responder http`), чат идёт
-  через HTTP; auth — Bearer-токен.
+- `hellen-agent`: настоящий SSE от модели; echo/command/HTTP пока отдают
+  один кусок. Модель — `CommandResponder`/`HttpResponder`, чат идёт через
+  HTTP; auth — Bearer-токен.
 - `hellen-desk`: та же фронтенд-часть в десктопной оболочке; браузер
   остаётся для быстрых проверок.
 - `views`/`mirrors`: сохранённые выборки и файловый экспорт — данные, не
