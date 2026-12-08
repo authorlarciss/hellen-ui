@@ -88,6 +88,22 @@ class FakeAgent(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0"))
         body = json.loads(self.rfile.read(length) or b"{}")
         FakeAgent.posts.append({"path": self.path, "body": body})
+        if self.path == "/api/v1/agent/sessions":
+            self._json(
+                201,
+                {
+                    "session": {
+                        "id": "s-2",
+                        "role": "hellen://axis/entity/role-dev",
+                        "role_rev": 1,
+                        "cwd": body.get("cwd"),
+                        "project": body.get("project"),
+                        "context_mode": "dynamic",
+                        "created_at": "2026-12-08T00:00:00+00:00",
+                    }
+                },
+            )
+            return
         self._json(
             200,
             {
@@ -215,6 +231,25 @@ def test_agent_proxy_get_and_post(ui: Any) -> None:
     assert FakeAgent.posts[-1] == {
         "path": "/api/v1/agent/sessions/s-1/messages",
         "body": {"text": "hello"},
+    }
+
+    connection = HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        connection.request(
+            "POST",
+            "/runtime/api/v1/agent/sessions",
+            body=json.dumps({"role": "role-dev", "cwd": "/new"}),
+            headers={"Content-Type": "application/json", "X-Agent-Api": "1"},
+        )
+        response = connection.getresponse()
+        payload = json.loads(response.read())
+        assert response.status == 201
+        assert payload["session"]["id"] == "s-2"
+    finally:
+        connection.close()
+    assert FakeAgent.posts[-1] == {
+        "path": "/api/v1/agent/sessions",
+        "body": {"role": "role-dev", "cwd": "/new"},
     }
 
 

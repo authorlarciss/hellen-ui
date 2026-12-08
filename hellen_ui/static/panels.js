@@ -1,4 +1,12 @@
-import { getAgentTurns, getEntity, listAgentSessions, listEntities, sendAgentMessage } from "./api.js";
+import {
+  createAgentSession,
+  getAgentTurns,
+  getEntity,
+  listAgentRoles,
+  listAgentSessions,
+  listEntities,
+  sendAgentMessage,
+} from "./api.js";
 
 const KIND_OPTIONS = [
   ["", "все виды"],
@@ -233,6 +241,15 @@ export class AgentPanel extends Panel {
         <h2>Агент</h2>
         <span class="badge runtime">runtime</span>
       </div>
+      <form id="agent-create" class="filters">
+        <label>Роль
+          <select id="agent-role"></select>
+        </label>
+        <label>Каталог
+          <input id="agent-cwd" value="/work">
+        </label>
+        <button type="submit">Создать сессию</button>
+      </form>
       <div id="agent-sessions" class="session-list"></div>
       <div id="agent-session" class="muted">Сессия не выбрана</div>
       <div id="agent-error" class="error" hidden></div>
@@ -242,6 +259,10 @@ export class AgentPanel extends Panel {
         <button id="agent-send" disabled>Отправить</button>
       </div>
     `;
+    this.root.querySelector("#agent-create").addEventListener("submit", (event) => {
+      event.preventDefault();
+      void this.createSession();
+    });
     this.root.querySelector("#agent-send").addEventListener("click", () => {
       void this.send();
     });
@@ -251,7 +272,50 @@ export class AgentPanel extends Panel {
         void this.send();
       }
     });
+    await this.loadRoles();
     await this.loadSessions();
+  }
+
+  async loadRoles() {
+    const select = this.root.querySelector("#agent-role");
+    select.replaceChildren();
+    try {
+      const payload = await listAgentRoles();
+      const roles = payload.roles ?? [];
+      if (roles.length === 0) {
+        const option = document.createElement("option");
+        option.value = "";
+        option.textContent = "нет ролей";
+        select.append(option);
+        select.disabled = true;
+        return;
+      }
+      for (const role of roles) {
+        const option = document.createElement("option");
+        option.value = role.id;
+        option.textContent = `${role.id} · rev=${role.rev}`;
+        select.append(option);
+      }
+    } catch (problem) {
+      this.showError(`Роли недоступны: ${problem.message ?? problem}`);
+    }
+  }
+
+  async createSession() {
+    const role = this.root.querySelector("#agent-role").value;
+    const cwd = this.root.querySelector("#agent-cwd").value.trim();
+    if (!role || !cwd) {
+      this.showError("Нужны роль и каталог");
+      return;
+    }
+    this.showError("");
+    try {
+      const payload = await createAgentSession({ role, cwd });
+      await this.loadSessions();
+      await this.selectSession(payload.session);
+    } catch (problem) {
+      this.showError(`Сессия не создана: ${problem.message ?? problem}`);
+    }
   }
 
   showError(message) {

@@ -65,6 +65,14 @@ export async function listAgentSessions() {
   return request("/runtime/api/v1/agent/sessions", { apiHeader: AGENT_HEADER });
 }
 
+export async function createAgentSession({ role, cwd, project = null }) {
+  return request("/runtime/api/v1/agent/sessions", {
+    method: "POST",
+    body: { role, cwd, project },
+    apiHeader: AGENT_HEADER,
+  });
+}
+
 export async function listAgentRoles() {
   return request("/runtime/api/v1/agent/roles", { apiHeader: AGENT_HEADER });
 }
