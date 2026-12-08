@@ -89,12 +89,24 @@ class FakeAgent(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(length) or b"{}")
         FakeAgent.posts.append({"path": self.path, "body": body})
         if self.path == "/api/v1/agent/sessions":
+            if body.get("role") == "role-approval" and not body.get("approval_id"):
+                self._json(
+                    409,
+                    {
+                        "error": {
+                            "code": "approval_required",
+                            "message": "approval required",
+                            "approval_id": "approval_1",
+                        }
+                    },
+                )
+                return
             self._json(
                 201,
                 {
                     "session": {
                         "id": "s-2",
-                        "role": "hellen://axis/entity/role-dev",
+                        "role": f"hellen://axis/entity/{body.get('role')}",
                         "role_rev": 1,
                         "cwd": body.get("cwd"),
                         "project": body.get("project"),
@@ -103,6 +115,9 @@ class FakeAgent(BaseHTTPRequestHandler):
                     }
                 },
             )
+            return
+        if self.path == "/api/v1/agent/approvals/approval_1/approve":
+            self._json(200, {"approval": {"id": "approval_1", "status": "approved"}})
             return
         self._json(
             200,
@@ -251,6 +266,54 @@ def test_agent_proxy_get_and_post(ui: Any) -> None:
         "path": "/api/v1/agent/sessions",
         "body": {"role": "role-dev", "cwd": "/new"},
     }
+
+
+def test_approval_proxy_flow(ui: Any) -> None:
+    server, _, _ = ui
+    port = server.server_address[1]
+
+    connection = HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        connection.request(
+            "POST",
+            "/runtime/api/v1/agent/sessions",
+            body=json.dumps({"role": "role-approval", "cwd": "/work"}),
+            headers={"Content-Type": "application/json", "X-Agent-Api": "1"},
+        )
+        response = connection.getresponse()
+        blocked = json.loads(response.read())
+        assert response.status == 409
+        assert blocked["error"]["approval_id"] == "approval_1"
+    finally:
+        connection.close()
+
+    connection = HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        connection.request(
+            "POST",
+            "/runtime/api/v1/agent/approvals/approval_1/approve",
+            body="{}",
+            headers={"Content-Type": "application/json", "X-Agent-Api": "1"},
+        )
+        response = connection.getresponse()
+        assert response.status == 200
+        assert json.loads(response.read())["approval"]["status"] == "approved"
+    finally:
+        connection.close()
+
+    connection = HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        connection.request(
+            "POST",
+            "/runtime/api/v1/agent/sessions",
+            body=json.dumps({"role": "role-approval", "cwd": "/work", "approval_id": "approval_1"}),
+            headers={"Content-Type": "application/json", "X-Agent-Api": "1"},
+        )
+        response = connection.getresponse()
+        assert response.status == 201
+        assert json.loads(response.read())["session"]["id"] == "s-2"
+    finally:
+        connection.close()
 
 
 def test_readonly_and_unknown(ui: Any) -> None:

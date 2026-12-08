@@ -65,10 +65,26 @@ export async function listAgentSessions() {
   return request("/runtime/api/v1/agent/sessions", { apiHeader: AGENT_HEADER });
 }
 
-export async function createAgentSession({ role, cwd, project = null }) {
+export async function createAgentSession({ role, cwd, project = null, approvalId = null }) {
   return request("/runtime/api/v1/agent/sessions", {
     method: "POST",
-    body: { role, cwd, project },
+    body: { role, cwd, project, approval_id: approvalId },
+    apiHeader: AGENT_HEADER,
+  });
+}
+
+export async function approveAgentApproval(approvalId) {
+  return request(`/runtime/api/v1/agent/approvals/${encodeURIComponent(approvalId)}/approve`, {
+    method: "POST",
+    body: {},
+    apiHeader: AGENT_HEADER,
+  });
+}
+
+export async function denyAgentApproval(approvalId, reason = "") {
+  return request(`/runtime/api/v1/agent/approvals/${encodeURIComponent(approvalId)}/deny`, {
+    method: "POST",
+    body: { reason },
     apiHeader: AGENT_HEADER,
   });
 }

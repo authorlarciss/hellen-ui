@@ -1,4 +1,5 @@
 import {
+  approveAgentApproval,
   createAgentSession,
   getAgentTurns,
   getEntity,
@@ -232,6 +233,7 @@ export class AgentPanel extends Panel {
     super({ id: "agent", title: "Агент" });
     this.current = null;
     this.busy = false;
+    this.pending = null;
   }
 
   async mount(root, context) {
@@ -250,6 +252,10 @@ export class AgentPanel extends Panel {
         </label>
         <button type="submit">Создать сессию</button>
       </form>
+      <div id="agent-approval" class="notice" hidden>
+        <span id="agent-approval-text"></span>
+        <button type="button" id="agent-approve">Одобрить и создать</button>
+      </div>
       <div id="agent-sessions" class="session-list"></div>
       <div id="agent-session" class="muted">Сессия не выбрана</div>
       <div id="agent-error" class="error" hidden></div>
@@ -262,6 +268,9 @@ export class AgentPanel extends Panel {
     this.root.querySelector("#agent-create").addEventListener("submit", (event) => {
       event.preventDefault();
       void this.createSession();
+    });
+    this.root.querySelector("#agent-approve").addEventListener("click", () => {
+      void this.approveAndCreate();
     });
     this.root.querySelector("#agent-send").addEventListener("click", () => {
       void this.send();
@@ -301,6 +310,18 @@ export class AgentPanel extends Panel {
     }
   }
 
+  showApproval(approvalId) {
+    const box = this.root.querySelector("#agent-approval");
+    box.hidden = false;
+    this.root.querySelector("#agent-approval-text").textContent =
+      `Требуется одобрение: ${approvalId}`;
+  }
+
+  hideApproval() {
+    const box = this.root.querySelector("#agent-approval");
+    box.hidden = true;
+  }
+
   async createSession() {
     const role = this.root.querySelector("#agent-role").value;
     const cwd = this.root.querySelector("#agent-cwd").value.trim();
@@ -309,12 +330,43 @@ export class AgentPanel extends Panel {
       return;
     }
     this.showError("");
+    this.hideApproval();
+    this.pending = null;
     try {
       const payload = await createAgentSession({ role, cwd });
       await this.loadSessions();
       await this.selectSession(payload.session);
     } catch (problem) {
+      const approvalId = problem.payload?.error?.approval_id;
+      if (approvalId) {
+        this.pending = { role, cwd, approvalId };
+        this.showApproval(approvalId);
+        return;
+      }
       this.showError(`Сессия не создана: ${problem.message ?? problem}`);
+    }
+  }
+
+  async approveAndCreate() {
+    if (!this.pending) return;
+    const button = this.root.querySelector("#agent-approve");
+    button.disabled = true;
+    this.showError("");
+    try {
+      await approveAgentApproval(this.pending.approvalId);
+      const payload = await createAgentSession({
+        role: this.pending.role,
+        cwd: this.pending.cwd,
+        approvalId: this.pending.approvalId,
+      });
+      this.hideApproval();
+      this.pending = null;
+      await this.loadSessions();
+      await this.selectSession(payload.session);
+    } catch (problem) {
+      this.showError(`Одобрение не удалось: ${problem.message ?? problem}`);
+    } finally {
+      button.disabled = false;
     }
   }
 

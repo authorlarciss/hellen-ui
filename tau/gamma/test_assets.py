@@ -29,6 +29,9 @@ def test_panel_contract_and_readonly() -> None:
     assert "createAgentSession" in read("api.js")
     assert "createAgentSession" in panels
     assert "agent-create" in panels
+    assert "agent-approval" in panels
+    assert "approveAgentApproval" in panels
+    assert "approveAgentApproval" in read("api.js")
     assert "runtime/api/v1" in read("api.js")
     assert "X-Agent-Api" in read("api.js")
 
