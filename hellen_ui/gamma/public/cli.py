@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -17,6 +18,11 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--port", type=int, default=8766, help="порт UI")
     parser.add_argument("--agora", default=DEFAULT_AGORA_URL, help="URL API Агоры")
     parser.add_argument("--agent", default=DEFAULT_AGENT_URL, help="URL API рантайма")
+    parser.add_argument(
+        "--agent-token",
+        default=os.environ.get("HELLEN_AGENT_TOKEN"),
+        help="Bearer-токен рантайма",
+    )
     parser.add_argument("--static", type=Path, default=None, help="каталог static/")
     return parser
 
@@ -33,6 +39,7 @@ def main(argv: list[str] | None = None) -> int:
         agora_url=namespace.agora,
         agent_url=namespace.agent,
         static_dir=namespace.static,
+        agent_token=namespace.agent_token,
     )
     server = serve(app, host=namespace.host, port=namespace.port)
     print(

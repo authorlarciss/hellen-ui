@@ -180,6 +180,8 @@ def make_handler(app: UIApp) -> type[BaseHTTPRequestHandler]:
                 key: value for key, value in self.headers.items() if key.lower() in FORWARD_HEADERS
             }
             headers.setdefault(api_header, API_VERSION)
+            if backend == "agent" and self.ui.agent_token is not None:
+                headers["Authorization"] = f"Bearer {self.ui.agent_token}"
             request = Request(target, data=body, headers=headers, method=method)
             try:
                 with urlopen(request, timeout=PROXY_TIMEOUT) as response:  # noqa: S310

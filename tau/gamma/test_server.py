@@ -72,10 +72,12 @@ class FakeAgora(BaseHTTPRequestHandler):
 
 class FakeAgent(BaseHTTPRequestHandler):
     seen: list[tuple[str, str | None]] = []
+    auth: list[str | None] = []
     posts: list[dict[str, Any]] = []
 
     def do_GET(self) -> None:  # noqa: N802
         FakeAgent.seen.append((self.path, self.headers.get("X-Agent-Api")))
+        FakeAgent.auth.append(self.headers.get("Authorization"))
         if self.path == "/api/v1/agent/sessions":
             self._json(
                 200,
@@ -85,6 +87,7 @@ class FakeAgent(BaseHTTPRequestHandler):
         self._json(404, {"error": {"code": "not_found", "message": "fake"}})
 
     def do_POST(self) -> None:  # noqa: N802
+        FakeAgent.auth.append(self.headers.get("Authorization"))
         length = int(self.headers.get("Content-Length", "0"))
         body = json.loads(self.rfile.read(length) or b"{}")
         FakeAgent.posts.append({"path": self.path, "body": body})
@@ -151,6 +154,7 @@ def start(server: ThreadingHTTPServer) -> threading.Thread:
 def ui() -> Any:
     FakeAgora.seen = []
     FakeAgent.seen = []
+    FakeAgent.auth = []
     FakeAgent.posts = []
     agora = ThreadingHTTPServer(("127.0.0.1", 0), FakeAgora)
     agent = ThreadingHTTPServer(("127.0.0.1", 0), FakeAgent)
@@ -160,6 +164,7 @@ def ui() -> Any:
         agora_url=f"http://127.0.0.1:{agora.server_address[1]}",
         agent_url=f"http://127.0.0.1:{agent.server_address[1]}",
         static_dir=STATIC,
+        agent_token="secret",
     )
     server = serve(app, port=0)
     ui_thread = start(server)
@@ -228,6 +233,7 @@ def test_agent_proxy_get_and_post(ui: Any) -> None:
     assert headers["X-Agent-Api"] == "1"
     assert json.loads(body)["sessions"][0]["id"] == "s-1"
     assert FakeAgent.seen[-1] == ("/api/v1/agent/sessions", "1")
+    assert FakeAgent.auth[-1] == "Bearer secret"
 
     connection = HTTPConnection("127.0.0.1", port, timeout=5)
     try:

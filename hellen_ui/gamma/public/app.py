@@ -29,6 +29,7 @@ class UIApp:
     static_dir: Path
     agora_url: str = DEFAULT_AGORA_URL
     agent_url: str = DEFAULT_AGENT_URL
+    agent_token: str | None = None
 
     def __post_init__(self) -> None:
         static = Path(self.static_dir).resolve()
@@ -37,18 +38,22 @@ class UIApp:
         object.__setattr__(self, "static_dir", static)
         object.__setattr__(self, "agora_url", _url(self.agora_url, "agora_url"))
         object.__setattr__(self, "agent_url", _url(self.agent_url, "agent_url"))
+        if self.agent_token is not None and not self.agent_token.strip():
+            raise ValueError("agent_token must be non-empty or None")
 
 
 def build_app(
     agora_url: str = DEFAULT_AGORA_URL,
     agent_url: str = DEFAULT_AGENT_URL,
     static_dir: Path | str | None = None,
+    agent_token: str | None = None,
 ) -> UIApp:
     """Собрать конфигурацию UI; по умолчанию — пакетный `static/`."""
     return UIApp(
         static_dir=Path(static_dir) if static_dir is not None else default_static_dir(),
         agora_url=agora_url,
         agent_url=agent_url,
+        agent_token=agent_token,
     )
 
 

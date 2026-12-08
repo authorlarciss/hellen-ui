@@ -23,6 +23,15 @@ def test_build_application_alias(tmp_path: Path) -> None:
     assert app.static_dir == static.resolve()
 
 
+def test_agent_token_validation(tmp_path: Path) -> None:
+    static = tmp_path / "static"
+    static.mkdir()
+    app = build_app(agent_token="secret", static_dir=static)
+    assert app.agent_token == "secret"
+    with pytest.raises(ValueError, match="agent_token"):
+        build_app(agent_token="", static_dir=static)
+
+
 def test_bad_agora_url(tmp_path: Path) -> None:
     static = tmp_path / "static"
     static.mkdir()
