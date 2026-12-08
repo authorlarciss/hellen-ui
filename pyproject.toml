@@ -7,6 +7,8 @@ name = "hellen-ui"
 dynamic = ["version"]
 description = "hellen-ui — проекция Hellenic: архив и панель агентов"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.13"
 dependencies = []
 
