@@ -155,6 +155,11 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 b'"text":"hello"}}\n\n'
                 b"event: message.delta\n"
                 b'data: {"type":"message.delta","text":"echo: "}\n\n'
+                b"event: message.tool_call\n"
+                b'data: {"type":"message.tool_call","tool_call":{"id":"c1","name":"archive"}}\n\n'
+                b"event: message.tool_result\n"
+                b'data: {"type":"message.tool_result","tool_call":{"id":"c1","name":"archive"},'
+                b'"tool_result":{"call_id":"c1","ok":true,"output":{"total":1}}}\n\n'
                 b"event: message.delta\n"
                 b'data: {"type":"message.delta","text":"hello"}\n\n'
                 b"event: message.done\n"
@@ -413,6 +418,8 @@ def test_runtime_stream_and_events_proxy(ui: Any) -> None:
     assert "event: message.start" in body
     assert "event: message.done" in body
     assert "message.delta" in body
+    assert "message.tool_call" in body
+    assert "message.tool_result" in body
 
     status, headers, events_body = get(port, "/api/v1/events")
     assert status == 200

@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 STATIC = Path(__file__).resolve().parents[2] / "hellen_ui" / "static"
 
@@ -67,6 +71,20 @@ def test_line_and_range_summary_controls() -> None:
     assert "getAgentSteps" in api
     assert "/api/v1/roles" in api
     assert "listAgentRoles" in panels
+    assert "tool_call" in api
+    assert "tool_result" in api
+    assert "tool_call" in panels
+    assert "tool_result" in panels
+    assert "toolRows" in panels
+    assert "agent.created" in panels
+    assert "agent.status" in panels
+    assert "agent.result" in panels
+    assert "session.created" in panels
+    assert "session.message_sent" in panels
+    assert "approval.created" in panels
+    assert "approval.decided" in panels
+    assert "updateAgent" in panels
+    assert "archivePanel.handleRuntimeEvent" in read("app.js")
 
 
 def test_chat_first_shell_and_click_guard() -> None:
@@ -81,3 +99,17 @@ def test_chat_first_shell_and_click_guard() -> None:
     assert "this.selecting" in panels
     assert "problem?.status === 429" in panels
     assert "Слишком много запросов" in panels
+
+
+def test_js_sse_tests() -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    result = subprocess.run(
+        [node, "--test", str(Path(__file__).with_name("test_sse.mjs"))],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

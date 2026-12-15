@@ -194,7 +194,7 @@ function parseSseBlock(block) {
   return { eventName: eventName || payload.type || "message", payload };
 }
 
-function mapStreamEvent(eventName, payload) {
+export function mapStreamEvent(eventName, payload) {
   if (eventName === "message.start") {
     return { type: "user", turn: payload.turn };
   }
@@ -220,12 +220,12 @@ function mapStreamEvent(eventName, payload) {
     };
   }
   if (eventName === "message.tool_call") {
-    return { type: "tool_call", ...payload };
+    return { ...payload, type: "tool_call" };
   }
   if (eventName === "message.tool_result") {
-    return { type: "tool_result", ...payload };
+    return { ...payload, type: "tool_result" };
   }
-  return { type: payload.type || eventName, ...payload };
+  return { ...payload, type: payload.type || eventName };
 }
 
 export async function streamAgentMessage(
@@ -275,6 +275,18 @@ export async function streamAgentMessage(
   }
 }
 
+export function normalizeRuntimeEvent(eventName, payload) {
+  const envelope = payload && typeof payload === "object" ? payload : {};
+  const data =
+    envelope.data && typeof envelope.data === "object" ? envelope.data : envelope;
+  return {
+    type: envelope.type || eventName,
+    event_id: envelope.event_id || null,
+    data,
+    raw: envelope,
+  };
+}
+
 export function subscribeRuntimeEvents(onEvent) {
   const source = new EventSource("/api/v1/events");
   const names = [
@@ -288,13 +300,13 @@ export function subscribeRuntimeEvents(onEvent) {
   ];
   for (const name of names) {
     source.addEventListener(name, (event) => {
-      let data = {};
+      let payload = {};
       try {
-        data = JSON.parse(event.data);
+        payload = JSON.parse(event.data);
       } catch {
-        data = {};
+        payload = {};
       }
-      onEvent({ type: name, data });
+      onEvent(normalizeRuntimeEvent(name, payload));
     });
   }
   return () => source.close();

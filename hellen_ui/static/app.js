@@ -74,8 +74,9 @@ getCapabilities()
   });
 
 subscribeRuntimeEvents((event) => {
-  if (event.type === "approval.created" || event.type === "approval.decided") {
+  if (event.type === "approval.created") {
     switchView("chat");
-    agentPanel.handleRuntimeEvent(event);
   }
+  agentPanel.handleRuntimeEvent(event);
+  archivePanel.handleRuntimeEvent(event);
 });

@@ -46,6 +46,16 @@ function badge(text, className = "badge") {
   return span;
 }
 
+function formatToolValue(value) {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "string") return value;
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return String(value);
+  }
+}
+
 export class Panel {
   constructor({ id, title }) {
     this.id = id;
@@ -70,6 +80,7 @@ export class ArchivePanel extends Panel {
     super({ id: "archive", title: "Архив" });
     this.state = { kind: "", text: "", limit: 50, offset: 0 };
     this.selected = null;
+    this.dirty = false;
   }
 
   async mount(root, context) {
@@ -114,6 +125,17 @@ export class ArchivePanel extends Panel {
     this.root.querySelector("#archive-refresh").addEventListener("click", () => {
       void this.load();
     });
+  }
+
+  handleRuntimeEvent(event) {
+    if (
+      event?.type === "session.created" ||
+      event?.type === "session.message_sent" ||
+      event?.type === "agent.result"
+    ) {
+      this.dirty = true;
+      if (this.root && !this.root.hidden) void this.load();
+    }
   }
 
   applyFilters() {
@@ -245,6 +267,8 @@ export class AgentPanel extends Panel {
     this.allTurns = [];
     this.selected = new Set();
     this.summaries = [];
+    this.agents = new Map();
+    this.approvalInfo = null;
     this.threshold = 12000;
   }
 
@@ -269,6 +293,8 @@ export class AgentPanel extends Panel {
         <button type="button" id="agent-approve">Одобрить и создать</button>
       </div>
       <div id="agent-sessions" class="session-list"></div>
+      <div class="panel-head"><h3>Агенты</h3><span id="agent-agents-count" class="muted"></span></div>
+      <div id="agent-agents" class="session-list"></div>
       <div id="agent-session" class="muted">Сессия не выбрана</div>
       <div id="agent-context" class="notice" hidden></div>
       <div class="filters" id="agent-range-tools">
@@ -345,16 +371,20 @@ export class AgentPanel extends Panel {
     }
   }
 
-  showApproval(approvalId) {
-    const box = this.root.querySelector("#agent-approval");
+  showApproval(approvalId, info = {}) {
+    const box = this.root?.querySelector("#agent-approval");
+    if (!box) return;
+    this.approvalInfo = { approvalId, ...info };
     box.hidden = false;
+    const suffix = info.sessionId ? ` · сессия ${info.sessionId}` : "";
     this.root.querySelector("#agent-approval-text").textContent =
-      `Требуется одобрение: ${approvalId}`;
+      `Требуется одобрение: ${approvalId}${suffix}`;
   }
 
   hideApproval() {
-    const box = this.root.querySelector("#agent-approval");
-    box.hidden = true;
+    const box = this.root?.querySelector("#agent-approval");
+    if (box) box.hidden = true;
+    this.approvalInfo = null;
   }
 
   async createSession() {
@@ -386,21 +416,27 @@ export class AgentPanel extends Panel {
   }
 
   async approveAndCreate() {
-    if (!this.pending) return;
+    const pending = this.pending;
+    const approvalId = pending?.approvalId ?? this.approvalInfo?.approvalId;
+    if (!approvalId) return;
     const button = this.root.querySelector("#agent-approve");
     button.disabled = true;
     this.showError("");
     try {
-      await approveAgentApproval(this.pending.approvalId);
-      const payload = await createAgentSession({
-        role: this.pending.role,
-        cwd: this.pending.cwd,
-        approvalId: this.pending.approvalId,
-      });
+      await approveAgentApproval(approvalId);
+      if (pending?.role && pending?.cwd) {
+        const payload = await createAgentSession({
+          role: pending.role,
+          cwd: pending.cwd,
+          approvalId,
+        });
+        await this.loadSessions();
+        await this.selectSession(payload?.session ?? payload);
+      } else if (this.current && !this.busy) {
+        await this.loadTurns();
+      }
       this.hideApproval();
       this.pending = null;
-      await this.loadSessions();
-      await this.selectSession(payload?.session ?? payload);
     } catch (problem) {
       this.showError(`Одобрение не удалось: ${problem.message ?? problem}`);
     } finally {
@@ -689,28 +725,73 @@ export class AgentPanel extends Panel {
     const messages = this.root.querySelector("#agent-messages");
     let agentRow = null;
     let agentText = null;
-    let frameLine = null;
+    const toolRows = new Map();
+    let toolSeq = 0;
+
+    const ensureAgentRow = () => {
+      if (agentRow !== null) return;
+      agentRow = document.createElement("article");
+      agentRow.className = "message agent";
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      meta.textContent = "agent · streaming";
+      agentText = document.createElement("div");
+      agentText.className = "message-text";
+      agentRow.append(meta, agentText);
+      messages.append(agentRow);
+    };
+
+    const ensureToolRow = (call = {}, result = {}) => {
+      const id = call.id || result.call_id || `tool-${++toolSeq}`;
+      let entry = toolRows.get(id);
+      if (!entry) {
+        const row = document.createElement("article");
+        row.className = "message agent tool";
+        row.dataset.toolCallId = id;
+        const meta = document.createElement("div");
+        meta.className = "meta";
+        const body = document.createElement("div");
+        body.className = "message-text";
+        row.append(meta, body);
+        entry = { row, meta, body };
+        toolRows.set(id, entry);
+        messages.append(row);
+      }
+      return entry;
+    };
 
     try {
       await streamAgentMessage(this.current, text, (event) => {
         if (event.type === "user") {
           messages.append(this.message(event.turn));
         } else if (event.type === "delta") {
-          if (agentRow === null) {
-            agentRow = document.createElement("article");
-            agentRow.className = "message agent";
-            const meta = document.createElement("div");
-            meta.className = "meta";
-            meta.textContent = "agent · streaming";
-            agentText = document.createElement("div");
-            agentText.className = "message-text";
-            agentRow.append(meta, agentText);
-            messages.append(agentRow);
-          }
+          ensureAgentRow();
           agentText.textContent += event.text;
+        } else if (event.type === "tool_call") {
+          const call = event.tool_call ?? {};
+          const entry = ensureToolRow(call);
+          entry.meta.textContent = `tool ${call.name ?? "?"} · running`;
+          entry.body.textContent = formatToolValue(call.arguments);
+          this.context?.status?.(`tool ${call.name ?? "?"}…`);
+        } else if (event.type === "tool_result") {
+          const result = event.tool_result ?? {};
+          const call = event.tool_call ?? {};
+          const entry = ensureToolRow(call, result);
+          const name = result.name || call.name || "?";
+          const ok = result.ok !== false;
+          entry.meta.textContent = `tool ${name} · ${ok ? "ok" : "error"}`;
+          entry.body.textContent = formatToolValue(
+            ok ? result.output : result.error ?? result.output,
+          );
+          entry.row.classList.toggle("failed", !ok);
+          this.context?.status?.(`tool ${name}: ${ok ? "ok" : "error"}`);
         } else if (event.type === "done") {
+          ensureAgentRow();
+          if (!agentText.textContent && event.turn?.text) {
+            agentText.textContent = event.turn.text;
+          }
           if (agentRow !== null) {
-            frameLine = document.createElement("div");
+            const frameLine = document.createElement("div");
             frameLine.className = "meta";
             frameLine.textContent = `frame ${event.frame_id}`;
             agentRow.append(frameLine);
@@ -747,10 +828,92 @@ export class AgentPanel extends Panel {
   }
 
   handleRuntimeEvent(event) {
-    if (event?.type === "approval.created" && event.data?.approval_id) {
-      this.showApproval(event.data.approval_id);
-    } else if (event?.type === "approval.decided") {
+    const type = event?.type;
+    const data = event?.data ?? {};
+    if (type === "approval.created") {
+      const approvalId = data.approval_id ?? data.id;
+      if (!approvalId) return;
+      this.showApproval(approvalId, {
+        sessionId: data.session_id,
+        role: data.role,
+        cwd: data.cwd,
+      });
+      if (!data.session_id && data.role && data.cwd) {
+        this.pending = { role: data.role, cwd: data.cwd, approvalId };
+      } else {
+        this.pending = null;
+      }
+      this.context?.status?.(`одобрение: ${approvalId}`);
+      return;
+    }
+    if (type === "approval.decided") {
       this.hideApproval();
+      this.pending = null;
+      this.context?.status?.(`одобрение ${data.id ?? data.approval_id ?? ""} решено`);
+      if (this.current && data.session_id === this.current && !this.busy) {
+        void this.loadTurns();
+      }
+      return;
+    }
+    if (type === "session.created") {
+      const id = data.id ?? data.session_id ?? "";
+      this.context?.status?.(`сессия создана: ${id}`);
+      if (this.root && !this.busy) void this.loadSessions();
+      return;
+    }
+    if (type === "session.message_sent") {
+      const id = data.session_id ?? "";
+      this.context?.status?.(`сообщение сохранено: ${id}`);
+      if (id && id === this.current && !this.busy) {
+        void this.loadTurns();
+      }
+      return;
+    }
+    if (type === "agent.created" || type === "agent.status" || type === "agent.result") {
+      this.updateAgent(data);
+    }
+  }
+
+  updateAgent(data) {
+    const id = data?.agent_id;
+    if (!id) return;
+    const previous = this.agents.get(id) ?? { agent_id: id };
+    const next = { ...previous, ...data };
+    if (data?.result && typeof data.result === "object") {
+      next.result = data.result;
+    }
+    this.agents.set(id, next);
+    this.renderAgents();
+    const status = next.status ?? "unknown";
+    this.context?.status?.(`agent ${id}: ${status}`);
+  }
+
+  renderAgents() {
+    const box = this.root?.querySelector("#agent-agents");
+    if (!box) return;
+    box.replaceChildren();
+    const count = this.root.querySelector("#agent-agents-count");
+    if (count) count.textContent = `${this.agents.size}`;
+    for (const agent of this.agents.values()) {
+      const card = document.createElement("article");
+      card.className = "card agent-card";
+      const title = document.createElement("h3");
+      title.textContent = `${agent.kind ?? agent.mode ?? "agent"} · ${agent.agent_id}`;
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      meta.textContent = [
+        agent.status ?? "unknown",
+        agent.role ? `role=${agent.role}` : "",
+        agent.project ? `project=${agent.project}` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const result = document.createElement("div");
+      result.className = "summary";
+      const text = agent.result?.text ?? agent.result?.error ?? agent.report?.text ?? "";
+      result.textContent = text || "—";
+      card.append(title, meta, result);
+      box.append(card);
     }
   }
 

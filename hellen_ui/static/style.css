@@ -208,5 +208,7 @@ button:disabled, textarea:disabled { opacity: 0.55; cursor: not-allowed; }
 
 .message.user { border-left: 3px solid var(--accent); }
 .message.agent { border-left: 3px solid var(--good); }
+.message.tool { border-left: 3px solid var(--warn); }
+.message.tool.failed { border-left-color: var(--bad); }
 .message-text { margin-top: 0.25rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .badge.runtime { color: var(--warn); border-color: #5c4a1f; }

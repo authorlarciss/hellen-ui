@@ -1,0 +1,152 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  mapStreamEvent,
+  normalizeRuntimeEvent,
+  streamAgentMessage,
+  subscribeRuntimeEvents,
+} from "../../hellen_ui/static/api.js";
+
+class FakeEventSource {
+  static instances = [];
+
+  constructor(url) {
+    this.url = url;
+    this.listeners = new Map();
+    this.closed = false;
+    FakeEventSource.instances.push(this);
+  }
+
+  addEventListener(name, callback) {
+    const list = this.listeners.get(name) ?? [];
+    list.push(callback);
+    this.listeners.set(name, list);
+  }
+
+  emit(name, payload) {
+    for (const callback of this.listeners.get(name) ?? []) {
+      callback({ data: JSON.stringify(payload) });
+    }
+  }
+
+  close() {
+    this.closed = true;
+  }
+}
+
+test("normalizeRuntimeEvent unwraps SSE envelope", () => {
+  const event = normalizeRuntimeEvent("approval.created", {
+    event_id: "evt-1",
+    type: "approval.created",
+    data: { approval_id: "a1", session_id: "s1" },
+  });
+  assert.equal(event.type, "approval.created");
+  assert.equal(event.event_id, "evt-1");
+  assert.deepEqual(event.data, { approval_id: "a1", session_id: "s1" });
+});
+
+test("mapStreamEvent preserves tool_call/tool_result type", () => {
+  const call = mapStreamEvent("message.tool_call", {
+    type: "message.tool_call",
+    tool_call: { id: "c1", name: "archive" },
+  });
+  assert.equal(call.type, "tool_call");
+  assert.equal(call.tool_call.name, "archive");
+
+  const result = mapStreamEvent("message.tool_result", {
+    type: "message.tool_result",
+    tool_call: { id: "c1", name: "archive" },
+    tool_result: { call_id: "c1", ok: true, output: { total: 1 } },
+  });
+  assert.equal(result.type, "tool_result");
+  assert.equal(result.tool_result.ok, true);
+
+  assert.equal(
+    mapStreamEvent("message.delta", { type: "message.delta", text: "hi" }).type,
+    "delta",
+  );
+  assert.equal(
+    mapStreamEvent("message.done", { type: "message.done", frame_id: "f" }).type,
+    "done",
+  );
+});
+
+test("subscribeRuntimeEvents unwraps runtime envelopes and closes", () => {
+  const previous = globalThis.EventSource;
+  FakeEventSource.instances = [];
+  globalThis.EventSource = FakeEventSource;
+  try {
+    const received = [];
+    const close = subscribeRuntimeEvents((event) => received.push(event));
+    const source = FakeEventSource.instances.at(-1);
+    assert.equal(source.url, "/api/v1/events");
+
+    source.emit("approval.created", {
+      event_id: "evt-1",
+      type: "approval.created",
+      data: { approval_id: "a1" },
+    });
+    source.emit("agent.created", {
+      event_id: "evt-2",
+      type: "agent.created",
+      data: { agent_id: "ag-1", status: "running" },
+    });
+    source.emit("agent.result", {
+      event_id: "evt-3",
+      type: "agent.result",
+      data: { agent_id: "ag-1", result: { text: "done" } },
+    });
+    source.emit("session.message_sent", {
+      event_id: "evt-4",
+      type: "session.message_sent",
+      data: { session_id: "s1" },
+    });
+
+    assert.deepEqual(
+      received.map((event) => event.type),
+      ["approval.created", "agent.created", "agent.result", "session.message_sent"],
+    );
+    assert.equal(received[0].data.approval_id, "a1");
+    assert.equal(received[2].data.result.text, "done");
+    close();
+    assert.equal(source.closed, true);
+  } finally {
+    globalThis.EventSource = previous;
+  }
+});
+
+test("streamAgentMessage maps tool_call/tool_result without breaking done", async () => {
+  const previousFetch = globalThis.fetch;
+  const body = [
+    'event: message.start\ndata: {"type":"message.start","turn":{"id":"t1","author":"user","text":"hi"}}\n\n',
+    'event: message.delta\ndata: {"type":"message.delta","text":"before "}\n\n',
+    'event: message.tool_call\ndata: {"type":"message.tool_call","tool_call":{"id":"c1","name":"archive","arguments":{"kind":"session"}}}\n\n',
+    'event: message.tool_result\ndata: {"type":"message.tool_result","tool_call":{"id":"c1","name":"archive"},"tool_result":{"call_id":"c1","name":"archive","ok":true,"output":{"total":1}}}\n\n',
+    'event: message.delta\ndata: {"type":"message.delta","text":"after"}\n\n',
+    'event: message.done\ndata: {"type":"message.done","turn":{"id":"t2","author":"agent","text":"before after"},"frame_id":"sha256:x"}\n\n',
+  ].join("");
+  globalThis.fetch = async () =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(body));
+          controller.close();
+        },
+      }),
+      { status: 200, headers: { "Content-Type": "text/event-stream" } },
+    );
+  try {
+    const events = [];
+    await streamAgentMessage("s1", "hi", (event) => events.push(event));
+    assert.deepEqual(
+      events.map((event) => event.type),
+      ["user", "delta", "tool_call", "tool_result", "delta", "done"],
+    );
+    assert.equal(events[2].tool_call.name, "archive");
+    assert.equal(events[3].tool_result.output.total, 1);
+    assert.equal(events[5].frame_id, "sha256:x");
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
