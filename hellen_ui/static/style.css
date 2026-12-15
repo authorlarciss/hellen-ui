@@ -210,5 +210,7 @@ button:disabled, textarea:disabled { opacity: 0.55; cursor: not-allowed; }
 .message.agent { border-left: 3px solid var(--good); }
 .message.tool { border-left: 3px solid var(--warn); }
 .message.tool.failed { border-left-color: var(--bad); }
+.tool-steps { display: grid; gap: 0.25rem; margin-top: 0.4rem; }
+.tool-step { border-left: 2px solid var(--warn); padding: 0.25rem 0.4rem; background: #171d24; border-radius: 6px; }
 .message-text { margin-top: 0.25rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .badge.runtime { color: var(--warn); border-color: #5c4a1f; }

@@ -16,6 +16,17 @@ export class ApiError extends Error {
   }
 }
 
+export function debounce(fn, delay = 250) {
+  let timer = null;
+  return (...args) => {
+    if (timer !== null) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      fn(...args);
+    }, delay);
+  };
+}
+
 async function request(
   path,
   { method = "GET", body = null, apiHeader = RUNTIME_HEADER } = {},
@@ -78,6 +89,13 @@ export async function listAgentSessions({ project = null, role = null } = {}) {
   if (role) params.set("role", role);
   const suffix = params.toString();
   return request(`/api/v1/sessions${suffix ? `?${suffix}` : ""}`);
+}
+
+export async function listAgents({ project = null } = {}) {
+  const params = new URLSearchParams();
+  if (project) params.set("project", project);
+  const suffix = params.toString();
+  return request(`/api/v1/agents${suffix ? `?${suffix}` : ""}`);
 }
 
 export async function createAgentSession({

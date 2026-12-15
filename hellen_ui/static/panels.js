@@ -2,12 +2,15 @@ import {
   approveAgentApproval,
   createAgentRangeSummary,
   createAgentSession,
+  debounce,
   getAgentLine,
+  getAgentSteps,
   getAgentTurns,
   getEntity,
   listAgentRangeSummaries,
   listAgentRoles,
   listAgentSessions,
+  listAgents,
   listEntities,
   setAgentLineTip,
   streamAgentMessage,
@@ -81,6 +84,9 @@ export class ArchivePanel extends Panel {
     this.state = { kind: "", text: "", limit: 50, offset: 0 };
     this.selected = null;
     this.dirty = false;
+    this.scheduleReload = debounce(() => {
+      if (this.root && !this.root.hidden) void this.load();
+    }, 250);
   }
 
   async mount(root, context) {
@@ -134,7 +140,7 @@ export class ArchivePanel extends Panel {
       event?.type === "agent.result"
     ) {
       this.dirty = true;
-      if (this.root && !this.root.hidden) void this.load();
+      this.scheduleReload();
     }
   }
 
@@ -268,7 +274,14 @@ export class AgentPanel extends Panel {
     this.selected = new Set();
     this.summaries = [];
     this.agents = new Map();
+    this.stepsByTurn = new Map();
     this.approvalInfo = null;
+    this.scheduleSessionsReload = debounce(() => {
+      if (this.root) void this.loadSessions();
+    }, 250);
+    this.scheduleTurnsReload = debounce(() => {
+      if (this.current && !this.busy) void this.loadTurns();
+    }, 250);
     this.threshold = 12000;
   }
 
@@ -344,6 +357,22 @@ export class AgentPanel extends Panel {
     });
     await this.loadRoles();
     await this.loadSessions();
+    await this.loadAgents();
+  }
+
+  async loadAgents() {
+    try {
+      const payload = await listAgents();
+      const agents = payload.agents ?? [];
+      this.agents = new Map(
+        agents
+          .filter((agent) => agent?.agent_id)
+          .map((agent) => [agent.agent_id, agent]),
+      );
+      this.renderAgents();
+    } catch (problem) {
+      this.context?.status?.(`Агенты недоступны: ${problem.message ?? problem}`);
+    }
   }
 
   async loadRoles() {
@@ -530,6 +559,19 @@ export class AgentPanel extends Panel {
         ...linePayload,
         turns: lineTurns.map((turn) => turn.id),
       };
+      const stepEntries = await Promise.all(
+        lineTurns
+          .filter((turn) => turn.author === "agent")
+          .map(async (turn) => {
+            try {
+              const payload = await getAgentSteps(this.current, turn.id);
+              return [turn.id, payload.steps ?? []];
+            } catch {
+              return [turn.id, []];
+            }
+          }),
+      );
+      this.stepsByTurn = new Map(stepEntries);
       if (lineTurns.length === 0) {
         const empty = document.createElement("p");
         empty.className = "muted";
@@ -585,6 +627,11 @@ export class AgentPanel extends Panel {
       row.append(frame);
     }
 
+    const steps = this.stepsByTurn.get(turn.id) ?? [];
+    if (steps.length > 0) {
+      row.append(this.toolStepsElement(steps));
+    }
+
     const siblings = this.allTurns.filter((item) => item.parent_id === turn.parent_id);
     if (siblings.length > 1) {
       const branches = document.createElement("div");
@@ -604,6 +651,28 @@ export class AgentPanel extends Panel {
       row.append(branches);
     }
     return row;
+  }
+
+  toolStepsElement(steps) {
+    const box = document.createElement("div");
+    box.className = "tool-steps";
+    for (const step of steps) {
+      const call = step.tool_call ?? {};
+      const result = step.tool_result ?? {};
+      const ok = result.ok !== false;
+      const row = document.createElement("div");
+      row.className = "tool-step";
+      const header = document.createElement("div");
+      header.className = "meta";
+      header.textContent = `tool ${result.name || call.name || "?"} · ${ok ? "ok" : "error"}`;
+      const body = document.createElement("div");
+      body.className = "message-text";
+      const value = ok ? result.output : result.error ?? result.output;
+      body.textContent = formatToolValue(value);
+      row.append(header, body);
+      box.append(row);
+    }
+    return box;
   }
 
   async setTip(turnId) {
@@ -858,14 +927,14 @@ export class AgentPanel extends Panel {
     if (type === "session.created") {
       const id = data.id ?? data.session_id ?? "";
       this.context?.status?.(`сессия создана: ${id}`);
-      if (this.root && !this.busy) void this.loadSessions();
+      this.scheduleSessionsReload();
       return;
     }
     if (type === "session.message_sent") {
       const id = data.session_id ?? "";
       this.context?.status?.(`сообщение сохранено: ${id}`);
-      if (id && id === this.current && !this.busy) {
-        void this.loadTurns();
+      if (id && id === this.current) {
+        this.scheduleTurnsReload();
       }
       return;
     }

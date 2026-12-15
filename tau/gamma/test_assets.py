@@ -84,6 +84,15 @@ def test_line_and_range_summary_controls() -> None:
     assert "approval.created" in panels
     assert "approval.decided" in panels
     assert "updateAgent" in panels
+    assert "listAgents" in panels
+    assert "/api/v1/agents" in api
+    assert "stepsByTurn" in panels
+    assert "toolStepsElement" in panels
+    assert "getAgentSteps" in panels
+    assert "scheduleSessionsReload" in panels
+    assert "scheduleTurnsReload" in panels
+    assert "scheduleReload" in panels
+    assert "debounce" in api and "debounce" in panels
     assert "archivePanel.handleRuntimeEvent" in read("app.js")
 
 

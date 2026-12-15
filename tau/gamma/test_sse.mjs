@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  debounce,
+  listAgents,
   mapStreamEvent,
   normalizeRuntimeEvent,
   streamAgentMessage,
@@ -146,6 +148,39 @@ test("streamAgentMessage maps tool_call/tool_result without breaking done", asyn
     assert.equal(events[2].tool_call.name, "archive");
     assert.equal(events[3].tool_result.output.total, 1);
     assert.equal(events[5].frame_id, "sha256:x");
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+
+test("debounce coalesces rapid reload events", async () => {
+  let calls = 0;
+  const debounced = debounce(() => {
+    calls += 1;
+  }, 20);
+  debounced();
+  debounced();
+  debounced();
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(calls, 1);
+});
+
+test("listAgents calls runtime agents endpoint", async () => {
+  const previousFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, options });
+    return new Response(JSON.stringify({ agents: [{ agent_id: "ag-1" }] }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  try {
+    const payload = await listAgents();
+    assert.equal(payload.agents[0].agent_id, "ag-1");
+    assert.equal(calls[0].url, "/api/v1/agents");
+    assert.equal(calls[0].options.headers["X-Hellen-Api"], "1");
   } finally {
     globalThis.fetch = previousFetch;
   }

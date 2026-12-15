@@ -97,6 +97,22 @@ class FakeRuntime(BaseHTTPRequestHandler):
         if path == "/api/v1/roles":
             self._json(200, {"roles": [{"id": "role-dev", "rev": 1}]})
             return
+        if path == "/api/v1/agents":
+            self._json(
+                200,
+                {
+                    "agents": [
+                        {
+                            "agent_id": "ag-1",
+                            "session_id": "s-1",
+                            "status": "running",
+                            "mode": "subagent",
+                            "role": "role-dev",
+                        }
+                    ]
+                },
+            )
+            return
         if path == "/api/v1/sessions/s-1/range-summaries":
             self._json(200, {"session_id": "s-1", "summaries": []})
             return
@@ -359,9 +375,14 @@ def test_runtime_sessions_and_chat_proxy(ui: Any) -> None:
     assert json.loads(body)["turns"][0]["id"] == "t-1"
     status, _, body = get(port, "/api/v1/sessions/s-1/read")
     assert status == 200
-    status, _, body = get(port, "/api/v1/sessions/s-1/steps")
+    status, _, body = get(port, "/api/v1/sessions/s-1/steps?turn_id=t-2")
     assert status == 200
     assert json.loads(body)["steps"] == []
+    assert FakeRuntime.seen[-1][0].endswith("/api/v1/sessions/s-1/steps?turn_id=t-2")
+
+    status, _, body = get(port, "/api/v1/agents")
+    assert status == 200
+    assert json.loads(body)["agents"][0]["agent_id"] == "ag-1"
 
     status, _, body = post(port, "/api/v1/sessions", {"role": "role-dev", "cwd": "/new"})
     assert status == 201
