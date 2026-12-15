@@ -1,4 +1,4 @@
-"""tau/gamma: статический UI, прокси к Агоре и рантайму агента."""
+"""tau/gamma: статический UI, unified runtime proxy и archive proxy."""
 
 from __future__ import annotations
 
@@ -9,7 +9,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError
-from urllib.request import urlopen
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
 
 import pytest
 
@@ -19,17 +20,17 @@ from hellen_ui.gamma.public.server import serve
 STATIC = Path(__file__).resolve().parents[2] / "hellen_ui" / "static"
 
 
-class FakeAgora(BaseHTTPRequestHandler):
+class FakeArchive(BaseHTTPRequestHandler):
     seen: list[tuple[str, str | None]] = []
 
     def do_GET(self) -> None:  # noqa: N802
-        FakeAgora.seen.append((self.path, self.headers.get("X-Agora-Api")))
+        FakeArchive.seen.append((self.path, self.headers.get("X-Agora-Api")))
         if self.path.startswith("/api/v1/entities/s-1"):
             self._json(
                 200,
                 {
                     "id": "s-1",
-                    "kind": "session",
+                    "kind": "hellen.agent.session",
                     "address": "hellen://axis/entity/s-1",
                     "rev": 1,
                     "readonly": True,
@@ -47,14 +48,14 @@ class FakeAgora(BaseHTTPRequestHandler):
                     "total": 1,
                     "limit": 50,
                     "offset": 0,
-                    "entities": [{"id": "s-1", "kind": "session", "readonly": True}],
+                    "entities": [{"id": "s-1", "kind": "hellen.agent.session", "rev": 1}],
                 },
             )
             return
-        if self.path == "/api/v1/providers":
-            self._json(200, {"available": [{"name": "ledger"}], "rejected": []})
-            return
-        self._json(404, {"error": {"code": "not_found", "message": "fake"}})
+        self._json(404, {"error": {"code": "not_found", "message": "fake archive"}})
+
+    def do_POST(self) -> None:  # noqa: N802
+        self._json(405, {"error": {"code": "readonly", "message": "archive readonly"}})
 
     def _json(self, status: int, body: dict[str, Any], etag: str | None = None) -> None:
         payload = json.dumps(body).encode()
@@ -70,82 +71,176 @@ class FakeAgora(BaseHTTPRequestHandler):
         return
 
 
-class FakeAgent(BaseHTTPRequestHandler):
+class FakeRuntime(BaseHTTPRequestHandler):
     seen: list[tuple[str, str | None]] = []
     auth: list[str | None] = []
     posts: list[dict[str, Any]] = []
 
     def do_GET(self) -> None:  # noqa: N802
-        FakeAgent.seen.append((self.path, self.headers.get("X-Agent-Api")))
-        FakeAgent.auth.append(self.headers.get("Authorization"))
-        if self.path == "/api/v1/agent/sessions":
+        FakeRuntime.seen.append((self.path, self.headers.get("X-Hellen-Api")))
+        FakeRuntime.auth.append(self.headers.get("Authorization"))
+        path = urlsplit(self.path).path
+        if path == "/api/v1/events":
+            payload = (
+                b"event: approval.created\n"
+                b'data: {"event_id":"evt-1","type":"approval.created",'
+                b'"data":{"approval_id":"approval_1"}}\n\n'
+            )
+            self._stream(payload)
+            return
+        if path == "/api/v1/sessions":
             self._json(
                 200,
-                {"sessions": [{"id": "s-1", "role": "hellen://axis/entity/r", "role_rev": 1}]},
+                {"sessions": [{"id": "s-1", "role": "role-dev", "role_rev": 1}]},
             )
             return
-        self._json(404, {"error": {"code": "not_found", "message": "fake"}})
+        if path == "/api/v1/sessions/s-1/history" or path == "/api/v1/sessions/s-1/read":
+            self._json(
+                200,
+                {
+                    "session_id": "s-1",
+                    "turns": [
+                        {"id": "t-1", "author": "user", "text": "hello", "created_at": "now"},
+                        {
+                            "id": "t-2",
+                            "author": "agent",
+                            "text": "echo: hello",
+                            "created_at": "now",
+                        },
+                    ],
+                },
+            )
+            return
+        if path == "/api/v1/sessions/s-1/line":
+            self._json(
+                200,
+                {
+                    "session_id": "s-1",
+                    "turns": [
+                        {"id": "t-1", "author": "user", "text": "hello", "created_at": "now"},
+                        {
+                            "id": "t-2",
+                            "author": "agent",
+                            "text": "echo: hello",
+                            "created_at": "now",
+                        },
+                    ],
+                },
+            )
+            return
+        if path == "/api/v1/sessions/s-1/steps":
+            self._json(200, {"session_id": "s-1", "steps": []})
+            return
+        if path == "/api/v1/approvals":
+            self._json(200, {"approvals": []})
+            return
+        self._json(404, {"code": "not_found", "message": "fake runtime"})
 
     def do_POST(self) -> None:  # noqa: N802
-        FakeAgent.auth.append(self.headers.get("Authorization"))
+        FakeRuntime.auth.append(self.headers.get("Authorization"))
         length = int(self.headers.get("Content-Length", "0"))
         body = json.loads(self.rfile.read(length) or b"{}")
-        FakeAgent.posts.append({"path": self.path, "body": body})
-        if self.path.endswith("/messages/stream"):
+        FakeRuntime.posts.append({"path": self.path, "body": body})
+        path = urlsplit(self.path).path
+        if path.endswith("/messages/stream"):
             payload = (
-                b'data: {"type":"user","turn":{"id":"t-1","author":"user","text":"hello"}}\n\n'
-                b'data: {"type":"delta","text":"echo: "}\n\n'
-                b'data: {"type":"delta","text":"hello"}\n\n'
-                b'data: {"type":"done","turn":{"id":"t-2","author":"agent","text":"echo: hello"},'
-                b'"frame_id":"sha256:test"}\n\n'
+                b"event: message.start\n"
+                b'data: {"type":"message.start","turn":{"id":"t-1","author":"user",'
+                b'"text":"hello"}}\n\n'
+                b"event: message.delta\n"
+                b'data: {"type":"message.delta","text":"echo: "}\n\n'
+                b"event: message.delta\n"
+                b'data: {"type":"message.delta","text":"hello"}\n\n'
+                b"event: message.done\n"
+                b'data: {"type":"message.done","turn":{"id":"t-2","author":"agent",'
+                b'"text":"echo: hello"},"frame_id":"sha256:test"}\n\n'
             )
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-            self.send_header("X-Agent-Api", "1")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
+            self._stream(payload)
             return
-        if self.path == "/api/v1/agent/sessions":
+        if path == "/api/v1/sessions":
             if body.get("role") == "role-approval" and not body.get("approval_id"):
                 self._json(
                     409,
                     {
-                        "error": {
-                            "code": "approval_required",
-                            "message": "approval required",
-                            "approval_id": "approval_1",
-                        }
+                        "code": "approval_required",
+                        "message": "approval required",
+                        "approval_id": "approval_1",
                     },
                 )
                 return
             self._json(
                 201,
                 {
-                    "session": {
-                        "id": "s-2",
-                        "role": f"hellen://axis/entity/{body.get('role')}",
-                        "role_rev": 1,
-                        "cwd": body.get("cwd"),
-                        "project": body.get("project"),
-                        "context_mode": "dynamic",
-                        "created_at": "2026-12-08T00:00:00+00:00",
-                    }
+                    "id": "s-2",
+                    "session_id": "s-2",
+                    "role": "role-dev",
+                    "role_rev": 1,
+                    "cwd": body.get("cwd"),
+                    "project": body.get("project"),
+                    "context_mode": "dynamic",
+                    "created_at": "2026-12-08T00:00:00+00:00",
                 },
             )
             return
-        if self.path == "/api/v1/agent/approvals/approval_1/approve":
-            self._json(200, {"approval": {"id": "approval_1", "status": "approved"}})
+        if path == "/api/v1/approvals/approval_1/approve":
+            self._json(200, {"id": "approval_1", "status": "approved"})
             return
-        self._json(
-            200,
-            {
-                "session_id": "s-1",
-                "user": {"id": "t-1", "author": "user", "text": body.get("text")},
-                "agent": {"id": "t-2", "author": "agent", "text": f"echo: {body.get('text')}"},
-                "frame_id": "sha256:test",
-            },
-        )
+        if path == "/api/v1/sessions/s-1/messages":
+            self._json(
+                200,
+                {
+                    "session_id": "s-1",
+                    "user_turn": {"id": "t-1", "author": "user", "text": body.get("text")},
+                    "agent_turn": {
+                        "id": "t-2",
+                        "author": "agent",
+                        "text": f"echo: {body.get('text')}",
+                    },
+                    "frame_id": "sha256:test",
+                },
+            )
+            return
+        self._json(404, {"code": "not_found", "message": "fake runtime"})
+
+    def _stream(self, payload: bytes) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("X-Hellen-Api", "1")
+        self.send_header("Connection", "close")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def _json(self, status: int, body: dict[str, Any]) -> None:
+        payload = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+        return
+
+
+class FakeLegacyAgent(BaseHTTPRequestHandler):
+    seen: list[tuple[str, str | None]] = []
+
+    def do_GET(self) -> None:  # noqa: N802
+        FakeLegacyAgent.seen.append((self.path, self.headers.get("X-Agent-Api")))
+        if self.path.endswith("/range-summaries"):
+            self._json(200, {"session_id": "s-1", "summaries": []})
+            return
+        self._json(404, {"error": {"code": "not_found", "message": "fake legacy"}})
+
+    def do_POST(self) -> None:  # noqa: N802
+        FakeLegacyAgent.seen.append((self.path, self.headers.get("X-Agent-Api")))
+        length = int(self.headers.get("Content-Length", "0"))
+        self.rfile.read(length)
+        if self.path.endswith("/line"):
+            self._json(200, {"session_id": "s-1", "tip": "t-1"})
+            return
+        self._json(404, {"error": {"code": "not_found", "message": "fake legacy"}})
 
     def _json(self, status: int, body: dict[str, Any]) -> None:
         payload = json.dumps(body).encode()
@@ -167,29 +262,31 @@ def start(server: ThreadingHTTPServer) -> threading.Thread:
 
 @pytest.fixture()
 def ui() -> Any:
-    FakeAgora.seen = []
-    FakeAgent.seen = []
-    FakeAgent.auth = []
-    FakeAgent.posts = []
-    agora = ThreadingHTTPServer(("127.0.0.1", 0), FakeAgora)
-    agent = ThreadingHTTPServer(("127.0.0.1", 0), FakeAgent)
-    agora_thread = start(agora)
-    agent_thread = start(agent)
+    FakeArchive.seen = []
+    FakeRuntime.seen = []
+    FakeRuntime.auth = []
+    FakeRuntime.posts = []
+    FakeLegacyAgent.seen = []
+    archive = ThreadingHTTPServer(("127.0.0.1", 0), FakeArchive)
+    runtime = ThreadingHTTPServer(("127.0.0.1", 0), FakeRuntime)
+    legacy = ThreadingHTTPServer(("127.0.0.1", 0), FakeLegacyAgent)
+    threads = [start(archive), start(runtime), start(legacy)]
     app = build_app(
-        agora_url=f"http://127.0.0.1:{agora.server_address[1]}",
-        agent_url=f"http://127.0.0.1:{agent.server_address[1]}",
+        agora_url=f"http://127.0.0.1:{archive.server_address[1]}",
+        runtime_url=f"http://127.0.0.1:{runtime.server_address[1]}",
+        legacy_agent_url=f"http://127.0.0.1:{legacy.server_address[1]}",
         static_dir=STATIC,
         agent_token="secret",
     )
     server = serve(app, port=0)
     ui_thread = start(server)
     try:
-        yield server, agora, agent
+        yield server, archive, runtime, legacy
     finally:
-        for item in (server, agora, agent):
+        for item in (server, archive, runtime, legacy):
             item.shutdown()
             item.server_close()
-        for thread in (ui_thread, agora_thread, agent_thread):
+        for thread in (ui_thread, *threads):
             thread.join(timeout=5)
 
 
@@ -201,8 +298,22 @@ def get(port: int, path: str) -> tuple[int, dict[str, str], bytes]:
         return error.code, dict(error.headers), error.read()
 
 
+def post(port: int, path: str, body: dict[str, Any]) -> tuple[int, dict[str, str], bytes]:
+    request = Request(
+        f"http://127.0.0.1:{port}{path}",
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json", "X-Hellen-Api": "1"},
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=5) as response:
+            return response.status, dict(response.headers), response.read()
+    except HTTPError as error:
+        return error.code, dict(error.headers), error.read()
+
+
 def test_static_health_and_assets(ui: Any) -> None:
-    server, _, _ = ui
+    server, _, _, _ = ui
     port = server.server_address[1]
 
     status, headers, body = get(port, "/")
@@ -220,148 +331,125 @@ def test_static_health_and_assets(ui: Any) -> None:
     assert json.loads(body)["status"] == "ok"
 
 
-def test_proxy_entities_and_header(ui: Any) -> None:
-    server, _, _ = ui
+def test_proxy_archive_entities_and_etag(ui: Any) -> None:
+    server, _, _, _ = ui
     port = server.server_address[1]
     status, headers, body = get(port, "/api/v1/entities?kind=session&text=hello")
     assert status == 200
     assert headers["X-Agora-Api"] == "1"
     assert json.loads(body)["total"] == 1
-    assert FakeAgora.seen[-1] == ("/api/v1/entities?kind=session&text=hello", "1")
+    assert FakeArchive.seen[-1] == ("/api/v1/entities?kind=session&text=hello", "1")
 
-
-def test_proxy_detail_forwards_etag(ui: Any) -> None:
-    server, _, _ = ui
-    port = server.server_address[1]
     status, headers, body = get(port, "/api/v1/entities/s-1")
     assert status == 200
     assert headers["ETag"] == '"r1"'
     assert json.loads(body)["id"] == "s-1"
 
 
-def test_agent_proxy_get_and_post(ui: Any) -> None:
-    server, _, _ = ui
+def test_runtime_sessions_and_chat_proxy(ui: Any) -> None:
+    server, _, _, _ = ui
     port = server.server_address[1]
 
-    status, headers, body = get(port, "/runtime/api/v1/agent/sessions")
+    status, headers, body = get(port, "/api/v1/sessions")
     assert status == 200
-    assert headers["X-Agent-Api"] == "1"
+    assert headers["X-Hellen-Api"] == "1"
     assert json.loads(body)["sessions"][0]["id"] == "s-1"
-    assert FakeAgent.seen[-1] == ("/api/v1/agent/sessions", "1")
-    assert FakeAgent.auth[-1] == "Bearer secret"
+    assert FakeRuntime.seen[-1] == ("/api/v1/sessions", "1")
+    assert FakeRuntime.auth[-1] == "Bearer secret"
 
-    connection = HTTPConnection("127.0.0.1", port, timeout=5)
-    try:
-        connection.request(
-            "POST",
-            "/runtime/api/v1/agent/sessions/s-1/messages",
-            body=json.dumps({"text": "hello"}),
-            headers={"Content-Type": "application/json", "X-Agent-Api": "1"},
-        )
-        response = connection.getresponse()
-        payload = json.loads(response.read())
-        assert response.status == 200
-        assert payload["agent"]["text"] == "echo: hello"
-    finally:
-        connection.close()
-    assert FakeAgent.posts[-1] == {
-        "path": "/api/v1/agent/sessions/s-1/messages",
+    status, _, body = get(port, "/api/v1/sessions/s-1/history")
+    assert status == 200
+    assert len(json.loads(body)["turns"]) == 2
+    status, _, body = get(port, "/api/v1/sessions/s-1/line")
+    assert status == 200
+    assert json.loads(body)["turns"][0]["id"] == "t-1"
+    status, _, body = get(port, "/api/v1/sessions/s-1/read")
+    assert status == 200
+    status, _, body = get(port, "/api/v1/sessions/s-1/steps")
+    assert status == 200
+    assert json.loads(body)["steps"] == []
+
+    status, _, body = post(port, "/api/v1/sessions", {"role": "role-dev", "cwd": "/new"})
+    assert status == 201
+    assert json.loads(body)["id"] == "s-2"
+    status, _, body = post(port, "/api/v1/sessions/s-1/messages", {"text": "hello"})
+    assert status == 200
+    assert json.loads(body)["agent_turn"]["text"] == "echo: hello"
+    assert FakeRuntime.posts[-1] == {
+        "path": "/api/v1/sessions/s-1/messages",
         "body": {"text": "hello"},
     }
 
-    connection = HTTPConnection("127.0.0.1", port, timeout=5)
-    try:
-        connection.request(
-            "POST",
-            "/runtime/api/v1/agent/sessions",
-            body=json.dumps({"role": "role-dev", "cwd": "/new"}),
-            headers={"Content-Type": "application/json", "X-Agent-Api": "1"},
-        )
-        response = connection.getresponse()
-        payload = json.loads(response.read())
-        assert response.status == 201
-        assert payload["session"]["id"] == "s-2"
-    finally:
-        connection.close()
-    assert FakeAgent.posts[-1] == {
-        "path": "/api/v1/agent/sessions",
-        "body": {"role": "role-dev", "cwd": "/new"},
-    }
 
-
-def test_approval_proxy_flow(ui: Any) -> None:
-    server, _, _ = ui
+def test_runtime_approval_flow(ui: Any) -> None:
+    server, _, _, _ = ui
     port = server.server_address[1]
 
-    connection = HTTPConnection("127.0.0.1", port, timeout=5)
-    try:
-        connection.request(
-            "POST",
-            "/runtime/api/v1/agent/sessions",
-            body=json.dumps({"role": "role-approval", "cwd": "/work"}),
-            headers={"Content-Type": "application/json", "X-Agent-Api": "1"},
-        )
-        response = connection.getresponse()
-        blocked = json.loads(response.read())
-        assert response.status == 409
-        assert blocked["error"]["approval_id"] == "approval_1"
-    finally:
-        connection.close()
+    status, _, body = post(port, "/api/v1/sessions", {"role": "role-approval", "cwd": "/work"})
+    assert status == 409
+    blocked = json.loads(body)
+    assert blocked["code"] == "approval_required"
+    assert blocked["approval_id"] == "approval_1"
 
-    connection = HTTPConnection("127.0.0.1", port, timeout=5)
-    try:
-        connection.request(
-            "POST",
-            "/runtime/api/v1/agent/approvals/approval_1/approve",
-            body="{}",
-            headers={"Content-Type": "application/json", "X-Agent-Api": "1"},
-        )
-        response = connection.getresponse()
-        assert response.status == 200
-        assert json.loads(response.read())["approval"]["status"] == "approved"
-    finally:
-        connection.close()
+    status, _, body = post(port, "/api/v1/approvals/approval_1/approve", {})
+    assert status == 200
+    assert json.loads(body)["status"] == "approved"
 
-    connection = HTTPConnection("127.0.0.1", port, timeout=5)
-    try:
-        connection.request(
-            "POST",
-            "/runtime/api/v1/agent/sessions",
-            body=json.dumps({"role": "role-approval", "cwd": "/work", "approval_id": "approval_1"}),
-            headers={"Content-Type": "application/json", "X-Agent-Api": "1"},
-        )
-        response = connection.getresponse()
-        assert response.status == 201
-        assert json.loads(response.read())["session"]["id"] == "s-2"
-    finally:
-        connection.close()
+    status, _, body = post(
+        port,
+        "/api/v1/sessions",
+        {"role": "role-approval", "cwd": "/work", "approval_id": "approval_1"},
+    )
+    assert status == 201
+    assert json.loads(body)["id"] == "s-2"
 
 
-def test_agent_stream_proxy(ui: Any) -> None:
-    server, _, _ = ui
+def test_runtime_stream_and_events_proxy(ui: Any) -> None:
+    server, _, _, _ = ui
     port = server.server_address[1]
     connection = HTTPConnection("127.0.0.1", port, timeout=5)
     try:
         connection.request(
             "POST",
-            "/runtime/api/v1/agent/sessions/s-1/messages/stream",
+            "/api/v1/sessions/s-1/messages/stream",
             body=json.dumps({"text": "hello"}),
-            headers={"Content-Type": "application/json", "X-Agent-Api": "1"},
+            headers={"Content-Type": "application/json", "X-Hellen-Api": "1"},
         )
         response = connection.getresponse()
         assert response.status == 200
-        content_type = response.getheader("Content-Type") or ""
-        assert content_type.startswith("text/event-stream")
+        assert (response.getheader("Content-Type") or "").startswith("text/event-stream")
         body = response.read().decode()
     finally:
         connection.close()
-    assert '"type":"user"' in body
-    assert '"type":"delta"' in body
-    assert '"type":"done"' in body
+    assert "event: message.start" in body
+    assert "event: message.done" in body
+    assert "message.delta" in body
+
+    status, headers, events_body = get(port, "/api/v1/events")
+    assert status == 200
+    assert headers["X-Hellen-Api"] == "1"
+    assert b"event: approval.created" in events_body
+
+
+def test_legacy_line_and_range_fallback(ui: Any) -> None:
+    server, _, _, _ = ui
+    port = server.server_address[1]
+
+    status, _, body = post(port, "/api/v1/sessions/s-1/line", {"tip": "t-1"})
+    assert status == 200
+    assert json.loads(body)["tip"] == "t-1"
+    assert FakeLegacyAgent.seen[-1] == ("/api/v1/agent/sessions/s-1/line", "1")
+
+    status, _, body = get(port, "/api/v1/sessions/s-1/range-summaries")
+    assert status == 200
+    assert FakeLegacyAgent.seen[-1] == (
+        "/api/v1/agent/sessions/s-1/range-summaries",
+        "1",
+    )
 
 
 def test_readonly_and_unknown(ui: Any) -> None:
-    server, _, _ = ui
+    server, _, _, _ = ui
     port = server.server_address[1]
     connection = HTTPConnection("127.0.0.1", port, timeout=5)
     try:
@@ -372,12 +460,12 @@ def test_readonly_and_unknown(ui: Any) -> None:
     finally:
         connection.close()
 
-    status, _, body = get(port, "/api/v1/missing")
+    status, _, _ = get(port, "/api/v1/missing")
     assert status == 404
 
 
 def test_static_traversal_is_rejected(ui: Any) -> None:
-    server, _, _ = ui
+    server, _, _, _ = ui
     port = server.server_address[1]
     connection = HTTPConnection("127.0.0.1", port, timeout=5)
     try:

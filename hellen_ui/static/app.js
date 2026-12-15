@@ -1,4 +1,4 @@
-import { getProviders } from "./api.js";
+import { getCapabilities, subscribeRuntimeEvents } from "./api.js";
 import { AgentPanel, ArchivePanel } from "./panels.js";
 
 const status = document.querySelector("#status");
@@ -60,13 +60,22 @@ await agentPanel.mount(chatView, context);
 
 switchView("chat");
 
-getProviders()
+getCapabilities()
   .then((payload) => {
-    const available = (payload.available ?? []).map((item) => item.name);
-    const rejected = (payload.rejected ?? []).length;
-    const provider = available[0] ?? "нет";
-    setStatus(`провайдер: ${provider}${rejected ? `, отклонено: ${rejected}` : ""}`);
+    const capabilities = payload.capabilities ?? [];
+    const models = (payload.models ?? []).length;
+    const tools = (payload.tools ?? []).length;
+    setStatus(
+      `runtime: ${capabilities.length} возможностей · моделей ${models} · инструментов ${tools}`,
+    );
   })
   .catch((problem) => {
-    setStatus(`Агора недоступна: ${problem.message ?? problem}`);
+    setStatus(`runtime недоступен: ${problem.message ?? problem}`);
   });
+
+subscribeRuntimeEvents((event) => {
+  if (event.type === "approval.created" || event.type === "approval.decided") {
+    switchView("chat");
+    agentPanel.handleRuntimeEvent(event);
+  }
+});

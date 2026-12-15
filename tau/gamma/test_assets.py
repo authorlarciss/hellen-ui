@@ -35,15 +35,21 @@ def test_panel_contract_and_readonly() -> None:
     assert "event.usage" in panels
     assert "approveAgentApproval" in panels
     assert "approveAgentApproval" in read("api.js")
-    assert "runtime/api/v1" in read("api.js")
-    assert "X-Agent-Api" in read("api.js")
+    assert "/api/v1/sessions" in read("api.js")
+    assert "X-Hellen-Api" in read("api.js")
+    assert "/runtime/api/v1" not in read("api.js")
+    assert "X-Agent-Api" not in read("api.js")
 
 
 def test_api_client_declares_version() -> None:
     api = read("api.js")
     assert "X-Agora-Api" in api
+    assert "X-Hellen-Api" in api
     assert "/api/v1/entities" in api
+    assert "/api/v1/capabilities" in api
+    assert "subscribeRuntimeEvents" in api
     assert "fetch(" in api
+    assert "EventSource" in api
 
 
 def test_line_and_range_summary_controls() -> None:
@@ -57,6 +63,9 @@ def test_line_and_range_summary_controls() -> None:
     assert "agent-range-tools" in panels
     assert "summarizeSelection" in panels
     assert "agent-context" in panels
+    assert "getAgentRead" in api
+    assert "getAgentSteps" in api
+    assert "listAgentRoles" in panels
 
 
 def test_chat_first_shell_and_click_guard() -> None:

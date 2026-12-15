@@ -1,8 +1,9 @@
-"""Локальный сервер UI: статика, прокси `/api/v1` и `/runtime/api/v1`.
+"""Локальный сервер UI: статика и same-origin proxy.
 
-Прокси убирает CORS: браузер говорит с UI на одном origin, UI — с Агорой
-(архив, только GET) и рантаймом агента (сессии/чат, POST). Архив остаётся
-readonly; запись идёт только в явный runtime-префикс.
+`/api/v1/entities*` идёт в archive API, остальные `/api/v1/*` — в unified
+runtime API. SSE (`/api/v1/events`, `/messages/stream`) проксируется без
+буферизации. `/api/v1/sessions/{id}/line` POST и `/range-summaries` пока
+имеют legacy fallback на старый agent API, если он передан в конфиге.
 """
 
 from __future__ import annotations
@@ -21,20 +22,34 @@ from hellen_ui.gamma.public.app import UIApp
 
 logger = logging.getLogger(__name__)
 
-#: Заголовок версии API Агоры.
+#: Заголовок версии archive API.
 API_HEADER = "X-Agora-Api"
-#: Заголовок версии API рантайма.
-AGENT_HEADER = "X-Agent-Api"
+#: Заголовок версии unified runtime API.
+RUNTIME_HEADER = "X-Hellen-Api"
+#: Совместимый экспорт: раньше это был заголовок agent API.
+AGENT_HEADER = RUNTIME_HEADER
 API_VERSION = "1"
 
-#: Таймаут запроса к бэкендам, секунды.
+#: Таймаут обычного прокси-запроса.
 PROXY_TIMEOUT = 10.0
+#: Таймаут SSE-соединения (сервер сам шлёт heartbeat).
+STREAM_TIMEOUT = 3600.0
 
 #: Максимальный размер тела сообщения.
 MAX_BODY = 1 << 20
 
 #: Какие заголовки пробрасывать.
-FORWARD_HEADERS = frozenset({"accept", "content-type", "x-agora-api", "x-agent-api"})
+FORWARD_HEADERS = frozenset(
+    {
+        "accept",
+        "cache-control",
+        "content-type",
+        "last-event-id",
+        "x-agora-api",
+        "x-hellen-api",
+        "x-agent-api",
+    }
+)
 
 
 def _content_type(path: Path) -> str:
@@ -59,24 +74,6 @@ def make_handler(app: UIApp) -> type[BaseHTTPRequestHandler]:
             if parsed.path == "/health":
                 self._json(200, {"status": "ok", "ui": "1"})
                 return
-            if parsed.path.startswith("/runtime/api/v1"):
-                self._proxy(
-                    parsed,
-                    base=self.ui.agent_url,
-                    prefix="/runtime",
-                    api_header=AGENT_HEADER,
-                    backend="agent",
-                )
-                return
-            if parsed.path.startswith("/api/v1"):
-                self._proxy(
-                    parsed,
-                    base=self.ui.agora_url,
-                    prefix="",
-                    api_header=API_HEADER,
-                    backend="agora",
-                )
-                return
             if parsed.path == "/":
                 self._file(self.ui.static_dir / "index.html")
                 return
@@ -87,24 +84,26 @@ def make_handler(app: UIApp) -> type[BaseHTTPRequestHandler]:
                 self.send_response(204)
                 self.end_headers()
                 return
+            if parsed.path == "/api/v1/events":
+                self._dispatch_api("GET", parsed, body=None, stream=True)
+                return
+            if parsed.path == "/api/v1" or parsed.path.startswith("/api/v1/"):
+                self._dispatch_api("GET", parsed, body=None, stream=False)
+                return
             self._json(404, {"error": {"code": "not_found", "message": "unknown path"}})
 
         def do_POST(self) -> None:  # noqa: N802
             parsed = urlsplit(self.path)
-            if not parsed.path.startswith("/runtime/api/v1"):
+            if not parsed.path.startswith("/api/v1/"):
                 self._readonly()
                 return
             body = self._body()
             if body is None:
                 self._json(400, {"error": {"code": "bad_request", "message": "json body required"}})
                 return
-            self._proxy(
+            self._dispatch_api(
+                "POST",
                 parsed,
-                base=self.ui.agent_url,
-                prefix="/runtime",
-                api_header=AGENT_HEADER,
-                backend="agent",
-                method="POST",
                 body=body,
                 stream=parsed.path.endswith("/messages/stream"),
             )
@@ -124,10 +123,62 @@ def make_handler(app: UIApp) -> type[BaseHTTPRequestHandler]:
                 {
                     "error": {
                         "code": "readonly",
-                        "message": "archive is read-only; write via runtime",
+                        "message": "archive/UI is read-only; write via runtime API",
                     }
                 },
             )
+
+        def _dispatch_api(
+            self,
+            method: str,
+            parsed: Any,
+            *,
+            body: bytes | None,
+            stream: bool,
+        ) -> None:
+            path = parsed.path
+            if path == "/api/v1" or path.startswith("/api/v1/entities"):
+                self._proxy(
+                    parsed,
+                    base=self.ui.agora_url,
+                    api_header=API_HEADER,
+                    backend="archive",
+                    method=method,
+                    body=body,
+                )
+                return
+            legacy_path = self._legacy_agent_path(method, path)
+            if legacy_path is not None:
+                self._proxy(
+                    parsed,
+                    base=self.ui.legacy_agent_url or "",
+                    api_header="X-Agent-Api",
+                    backend="agent",
+                    method=method,
+                    body=body,
+                    stream=stream,
+                    target_path=legacy_path,
+                )
+                return
+            self._proxy(
+                parsed,
+                base=self.ui.runtime_url,
+                api_header=RUNTIME_HEADER,
+                backend="runtime",
+                method=method,
+                body=body,
+                stream=stream,
+            )
+
+        def _legacy_agent_path(self, method: str, path: str) -> str | None:
+            """Временный fallback для операций, которых ещё нет в runtime API."""
+            if self.ui.legacy_agent_url is None:
+                return None
+            if not path.startswith("/api/v1/sessions/"):
+                return None
+            if path.endswith("/range-summaries") or (method == "POST" and path.endswith("/line")):
+                return path.replace("/api/v1/", "/api/v1/agent/", 1)
+            return None
 
         def _body(self) -> bytes | None:
             length = self.headers.get("Content-Length")
@@ -167,34 +218,45 @@ def make_handler(app: UIApp) -> type[BaseHTTPRequestHandler]:
             parsed: Any,
             *,
             base: str,
-            prefix: str,
             api_header: str,
             backend: str,
             method: str = "GET",
             body: bytes | None = None,
             stream: bool = False,
+            target_path: str | None = None,
         ) -> None:
-            path = parsed.path[len(prefix) :] if prefix else parsed.path
+            path = target_path if target_path is not None else parsed.path
+            if not base:
+                self._json(
+                    502,
+                    {"error": {"code": f"{backend}_unavailable", "message": "no backend URL"}},
+                )
+                return
             target = base + path
             if parsed.query:
                 target += "?" + parsed.query
             headers: dict[str, str] = {
                 key: value for key, value in self.headers.items() if key.lower() in FORWARD_HEADERS
             }
-            headers.setdefault(api_header, API_VERSION)
-            if backend == "agent" and self.ui.agent_token is not None:
+            headers[api_header] = API_VERSION
+            if backend in {"runtime", "agent"} and self.ui.agent_token is not None:
                 headers["Authorization"] = f"Bearer {self.ui.agent_token}"
             request = Request(target, data=body, headers=headers, method=method)
             try:
-                with urlopen(request, timeout=PROXY_TIMEOUT) as response:  # noqa: S310
+                with urlopen(
+                    request, timeout=STREAM_TIMEOUT if stream else PROXY_TIMEOUT
+                ) as response:
                     if stream:
                         self._send_stream(response.status, response.headers, api_header=api_header)
-                        while True:
-                            chunk = response.read(1024)
-                            if not chunk:
-                                break
-                            self.wfile.write(chunk)
-                            self.wfile.flush()
+                        try:
+                            while True:
+                                chunk = response.read(1024)
+                                if not chunk:
+                                    break
+                                self.wfile.write(chunk)
+                                self.wfile.flush()
+                        except (BrokenPipeError, ConnectionResetError):
+                            pass
                         return
                     self._send(
                         response.status,
@@ -224,12 +286,15 @@ def make_handler(app: UIApp) -> type[BaseHTTPRequestHandler]:
                         }
                     },
                 )
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
         def _send_stream(self, status: int, headers: Any, *, api_header: str) -> None:
             self.send_response(status)
             content_type = headers.get("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Content-Type", content_type)
             self.send_header("Cache-Control", "no-cache")
+            self.send_header("X-Accel-Buffering", "no")
             self.send_header(api_header, headers.get(api_header, API_VERSION))
             self.send_header("Connection", "close")
             self.end_headers()
@@ -245,6 +310,7 @@ def make_handler(app: UIApp) -> type[BaseHTTPRequestHandler]:
             self.send_response(status)
             content_type = headers.get("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Type", content_type)
+            self.send_header("Cache-Control", "no-cache")
             etag = headers.get("ETag")
             if etag is not None:
                 self.send_header("ETag", etag)
@@ -280,6 +346,8 @@ __all__ = [
     "API_VERSION",
     "MAX_BODY",
     "PROXY_TIMEOUT",
+    "RUNTIME_HEADER",
+    "STREAM_TIMEOUT",
     "make_handler",
     "serve",
 ]

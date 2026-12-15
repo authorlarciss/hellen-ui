@@ -1,18 +1,25 @@
-const AGORA_HEADER = "X-Agora-Api";
-const AGENT_HEADER = "X-Agent-Api";
+const ARCHIVE_HEADER = "X-Agora-Api";
+const RUNTIME_HEADER = "X-Hellen-Api";
 const API_VERSION = "1";
 
 export class ApiError extends Error {
   constructor(status, payload) {
-    const message = payload?.error?.message || `HTTP ${status}`;
+    const message =
+      payload?.error?.message || payload?.message || `HTTP ${status}`;
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.payload = payload;
+    this.code = payload?.code || payload?.error?.code || null;
+    this.approvalId =
+      payload?.approval_id || payload?.error?.approval_id || null;
   }
 }
 
-async function request(path, { method = "GET", body = null, apiHeader = AGORA_HEADER } = {}) {
+async function request(
+  path,
+  { method = "GET", body = null, apiHeader = RUNTIME_HEADER } = {},
+) {
   const headers = { [apiHeader]: API_VERSION };
   let payload = null;
   if (body !== null) {
@@ -40,78 +47,219 @@ async function request(path, { method = "GET", body = null, apiHeader = AGORA_HE
   return data;
 }
 
-export async function listEntities({ kind = "", text = "", limit = 50, offset = 0 } = {}) {
+function archiveParams({ kind = "", text = "", limit = 50, offset = 0 } = {}) {
   const params = new URLSearchParams();
   if (kind) params.set("kind", kind);
   if (text) params.set("text", text);
   params.set("limit", String(limit));
   params.set("offset", String(offset));
-  return request(`/api/v1/entities?${params.toString()}`);
+  return params;
+}
+
+export async function listEntities(options = {}) {
+  return request(`/api/v1/entities?${archiveParams(options).toString()}`, {
+    apiHeader: ARCHIVE_HEADER,
+  });
 }
 
 export async function getEntity(id) {
-  return request(`/api/v1/entities/${encodeURIComponent(id)}`);
+  return request(`/api/v1/entities/${encodeURIComponent(id)}`, {
+    apiHeader: ARCHIVE_HEADER,
+  });
 }
 
-export async function getProviders() {
-  return request("/api/v1/providers");
+export async function getCapabilities() {
+  return request("/api/v1/capabilities");
 }
 
-export async function getSchema() {
-  return request("/api/v1/schema");
+export async function listAgentSessions({ project = null, role = null } = {}) {
+  const params = new URLSearchParams();
+  if (project) params.set("project", project);
+  if (role) params.set("role", role);
+  const suffix = params.toString();
+  return request(`/api/v1/sessions${suffix ? `?${suffix}` : ""}`);
 }
 
-export async function listAgentSessions() {
-  return request("/runtime/api/v1/agent/sessions", { apiHeader: AGENT_HEADER });
+export async function createAgentSession({
+  role,
+  cwd,
+  project = null,
+  approvalId = null,
+  parentSessionId = null,
+}) {
+  const body = { role, cwd };
+  if (project !== null) body.project = project;
+  if (approvalId !== null) body.approval_id = approvalId;
+  if (parentSessionId !== null) body.parent_session_id = parentSessionId;
+  return request("/api/v1/sessions", { method: "POST", body });
 }
 
-export async function createAgentSession({ role, cwd, project = null, approvalId = null }) {
-  return request("/runtime/api/v1/agent/sessions", {
+export async function getAgentSession(sessionId) {
+  return request(`/api/v1/sessions/${encodeURIComponent(sessionId)}`);
+}
+
+export async function listAgentRoles() {
+  const payload = await listEntities({ kind: "role", limit: 200 });
+  const roles = (payload.entities ?? []).map((entity) => ({
+    id: entity.id,
+    rev: entity.rev,
+    kind: entity.kind,
+  }));
+  return { roles };
+}
+
+export async function getAgentTurns(sessionId) {
+  return request(`/api/v1/sessions/${encodeURIComponent(sessionId)}/history`);
+}
+
+export async function getAgentRead(sessionId) {
+  return request(`/api/v1/sessions/${encodeURIComponent(sessionId)}/read`);
+}
+
+export async function getAgentLine(sessionId) {
+  return request(`/api/v1/sessions/${encodeURIComponent(sessionId)}/line`);
+}
+
+export async function getAgentSteps(sessionId, turnId = null) {
+  const params = new URLSearchParams();
+  if (turnId) params.set("turn_id", turnId);
+  const suffix = params.toString();
+  return request(
+    `/api/v1/sessions/${encodeURIComponent(sessionId)}/steps${suffix ? `?${suffix}` : ""}`,
+  );
+}
+
+export async function sendAgentMessage(sessionId, text, approvalId = null) {
+  const body = { text };
+  if (approvalId !== null) body.approval_id = approvalId;
+  return request(`/api/v1/sessions/${encodeURIComponent(sessionId)}/messages`, {
     method: "POST",
-    body: { role, cwd, project, approval_id: approvalId },
-    apiHeader: AGENT_HEADER,
+    body,
   });
 }
 
 export async function approveAgentApproval(approvalId) {
-  return request(`/runtime/api/v1/agent/approvals/${encodeURIComponent(approvalId)}/approve`, {
+  return request(`/api/v1/approvals/${encodeURIComponent(approvalId)}/approve`, {
     method: "POST",
     body: {},
-    apiHeader: AGENT_HEADER,
   });
 }
 
 export async function denyAgentApproval(approvalId, reason = "") {
-  return request(`/runtime/api/v1/agent/approvals/${encodeURIComponent(approvalId)}/deny`, {
+  return request(`/api/v1/approvals/${encodeURIComponent(approvalId)}/deny`, {
     method: "POST",
     body: { reason },
-    apiHeader: AGENT_HEADER,
   });
 }
 
-export async function listAgentRoles() {
-  return request("/runtime/api/v1/agent/roles", { apiHeader: AGENT_HEADER });
+export async function listAgentApprovals(status = null) {
+  const params = new URLSearchParams();
+  if (status) params.set("status", status);
+  const suffix = params.toString();
+  return request(`/api/v1/approvals${suffix ? `?${suffix}` : ""}`);
 }
 
-export async function getAgentTurns(sessionId) {
-  return request(`/runtime/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/turns`, {
-    apiHeader: AGENT_HEADER,
+export async function setAgentLineTip(sessionId, tip) {
+  return request(`/api/v1/sessions/${encodeURIComponent(sessionId)}/line`, {
+    method: "POST",
+    body: { tip },
   });
 }
 
-export async function streamAgentMessage(sessionId, text, onEvent) {
-  const response = await fetch(
-    `/runtime/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/messages/stream`,
+export async function listAgentRangeSummaries(sessionId) {
+  return request(
+    `/api/v1/sessions/${encodeURIComponent(sessionId)}/range-summaries`,
+  );
+}
+
+export async function createAgentRangeSummary(sessionId, turns, ratio) {
+  return request(
+    `/api/v1/sessions/${encodeURIComponent(sessionId)}/range-summaries`,
     {
       method: "POST",
-      headers: { [AGENT_HEADER]: API_VERSION, "Content-Type": "application/json" },
-      body: JSON.stringify({ text }),
+      body: { turns, ratio },
+    },
+  );
+}
+
+function parseData(line) {
+  const raw = line.slice(6).trim();
+  return raw ? JSON.parse(raw) : {};
+}
+
+function parseSseBlock(block) {
+  let eventName = "";
+  let data = "";
+  for (const rawLine of block.split("\n")) {
+    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    if (line.startsWith("event:")) eventName = line.slice(6).trim();
+    else if (line.startsWith("data:")) data += line.slice(5).trim();
+  }
+  if (!data) return null;
+  const payload = parseData(`data: ${data}`);
+  return { eventName: eventName || payload.type || "message", payload };
+}
+
+function mapStreamEvent(eventName, payload) {
+  if (eventName === "message.start") {
+    return { type: "user", turn: payload.turn };
+  }
+  if (eventName === "message.delta") {
+    return { type: "delta", text: payload.text ?? "" };
+  }
+  if (eventName === "message.done") {
+    return {
+      type: "done",
+      turn: payload.turn,
+      frame_id: payload.frame_id,
+      usage: payload.usage,
+      stop_reason: payload.stop_reason,
+    };
+  }
+  if (eventName === "message.error") {
+    return {
+      type: "error",
+      code: payload.code,
+      message: payload.message || payload.error || "stream error",
+      approval_id: payload.approval_id,
+      stop_reason: payload.stop_reason,
+    };
+  }
+  if (eventName === "message.tool_call") {
+    return { type: "tool_call", ...payload };
+  }
+  if (eventName === "message.tool_result") {
+    return { type: "tool_result", ...payload };
+  }
+  return { type: payload.type || eventName, ...payload };
+}
+
+export async function streamAgentMessage(
+  sessionId,
+  text,
+  onEvent,
+  { approvalId = null } = {},
+) {
+  const body = { text };
+  if (approvalId !== null) body.approval_id = approvalId;
+  const response = await fetch(
+    `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages/stream`,
+    {
+      method: "POST",
+      headers: { [RUNTIME_HEADER]: API_VERSION, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
       credentials: "same-origin",
     },
   );
   if (!response.ok || !response.body) {
-    const payload = await response.text();
-    throw new ApiError(response.status, { error: { message: payload } });
+    const textPayload = await response.text();
+    let payload = null;
+    try {
+      payload = JSON.parse(textPayload);
+    } catch {
+      payload = { error: { message: textPayload } };
+    }
+    throw new ApiError(response.status, payload);
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -124,67 +272,36 @@ export async function streamAgentMessage(sessionId, text, onEvent) {
     while (index >= 0) {
       const block = buffer.slice(0, index);
       buffer = buffer.slice(index + 2);
-      for (const line of block.split("\n")) {
-        if (line.startsWith("data: ")) {
-          onEvent(JSON.parse(line.slice(6)));
-        }
+      const parsed = parseSseBlock(block);
+      if (parsed) {
+        onEvent(mapStreamEvent(parsed.eventName, parsed.payload));
       }
       index = buffer.indexOf("\n\n");
     }
   }
 }
 
-export async function sendAgentMessage(sessionId, text) {
-  return request(`/runtime/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/messages`, {
-    method: "POST",
-    body: { text },
-    apiHeader: AGENT_HEADER,
-  });
-}
-
-
-export async function getAgentLine(sessionId) {
-  return request(`/runtime/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/line`, {
-    apiHeader: AGENT_HEADER,
-  });
-}
-
-export async function setAgentLineTip(sessionId, tip) {
-  return request(`/runtime/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/line`, {
-    method: "POST",
-    body: { tip },
-    apiHeader: AGENT_HEADER,
-  });
-}
-
-export async function listAgentRangeSummaries(sessionId) {
-  return request(
-    `/runtime/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/range-summaries`,
-    { apiHeader: AGENT_HEADER },
-  );
-}
-
-export async function createAgentRangeSummary(sessionId, turns, ratio) {
-  return request(
-    `/runtime/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/range-summaries`,
-    {
-      method: "POST",
-      body: { turns, ratio },
-      apiHeader: AGENT_HEADER,
-    },
-  );
-}
-
-export async function editAgentTurn(sessionId, turnId, text) {
-  return request(
-    `/runtime/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(turnId)}/edit`,
-    { method: "POST", body: { text }, apiHeader: AGENT_HEADER },
-  );
-}
-
-export async function regenerateAgentTurn(sessionId, turnId) {
-  return request(
-    `/runtime/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(turnId)}/regenerate`,
-    { method: "POST", body: {}, apiHeader: AGENT_HEADER },
-  );
+export function subscribeRuntimeEvents(onEvent) {
+  const source = new EventSource("/api/v1/events");
+  const names = [
+    "approval.created",
+    "approval.decided",
+    "session.created",
+    "session.message_sent",
+    "agent.created",
+    "agent.status",
+    "agent.result",
+  ];
+  for (const name of names) {
+    source.addEventListener(name, (event) => {
+      let data = {};
+      try {
+        data = JSON.parse(event.data);
+      } catch {
+        data = {};
+      }
+      onEvent({ type: name, data });
+    });
+  }
+  return () => source.close();
 }

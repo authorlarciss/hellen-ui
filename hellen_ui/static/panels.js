@@ -239,6 +239,7 @@ export class AgentPanel extends Panel {
     this.busy = false;
     this.pending = null;
     this.line = null;
+    this.lineTurns = [];
     this.selecting = false;
     this.lastLoadError = false;
     this.allTurns = [];
@@ -369,9 +370,12 @@ export class AgentPanel extends Panel {
     try {
       const payload = await createAgentSession({ role, cwd });
       await this.loadSessions();
-      await this.selectSession(payload.session);
+      await this.selectSession(payload?.session ?? payload);
     } catch (problem) {
-      const approvalId = problem.payload?.error?.approval_id;
+      const approvalId =
+        problem.approvalId ??
+        problem.payload?.approval_id ??
+        problem.payload?.error?.approval_id;
       if (approvalId) {
         this.pending = { role, cwd, approvalId };
         this.showApproval(approvalId);
@@ -396,7 +400,7 @@ export class AgentPanel extends Panel {
       this.hideApproval();
       this.pending = null;
       await this.loadSessions();
-      await this.selectSession(payload.session);
+      await this.selectSession(payload?.session ?? payload);
     } catch (problem) {
       this.showError(`Одобрение не удалось: ${problem.message ?? problem}`);
     } finally {
@@ -477,15 +481,19 @@ export class AgentPanel extends Panel {
       const [linePayload, turnsPayload, summariesPayload] = await Promise.all([
         getAgentLine(this.current),
         getAgentTurns(this.current),
-        listAgentRangeSummaries(this.current),
+        listAgentRangeSummaries(this.current).catch(() => ({ summaries: [] })),
       ]);
-      this.line = linePayload;
       this.allTurns = turnsPayload.turns ?? [];
       this.summaries = summariesPayload.summaries ?? [];
       const byId = new Map(this.allTurns.map((turn) => [turn.id, turn]));
       const lineTurns = (linePayload.turns ?? [])
-        .map((turnId) => byId.get(turnId))
+        .map((item) => (typeof item === "string" ? byId.get(item) : item))
         .filter(Boolean);
+      this.lineTurns = lineTurns;
+      this.line = {
+        ...linePayload,
+        turns: lineTurns.map((turn) => turn.id),
+      };
       if (lineTurns.length === 0) {
         const empty = document.createElement("p");
         empty.className = "muted";
@@ -511,7 +519,7 @@ export class AgentPanel extends Panel {
     return `${prefix}: ${problem?.message ?? problem}`;
   }
 
-  message(turn, index) {
+  message(turn, index = 0) {
     const row = document.createElement("article");
     row.className = `message ${turn.author}`;
     row.dataset.turnId = turn.id;
@@ -594,10 +602,11 @@ export class AgentPanel extends Panel {
   updateContext() {
     const box = this.root?.querySelector("#agent-context");
     if (!box) return;
-    const lineTurns = this.line?.turns ?? [];
-    const chars = this.allTurns
-      .filter((turn) => lineTurns.includes(turn.id))
-      .reduce((total, turn) => total + (turn.text?.length ?? 0), 0);
+    const lineTurns = this.lineTurns ?? [];
+    const chars = lineTurns.reduce(
+      (total, turn) => total + (turn.text?.length ?? 0),
+      0,
+    );
     if (chars >= this.threshold) {
       box.hidden = false;
       box.textContent =
@@ -735,6 +744,14 @@ export class AgentPanel extends Panel {
   focusComposer() {
     const input = this.root?.querySelector("#agent-input");
     if (input && !input.disabled) input.focus();
+  }
+
+  handleRuntimeEvent(event) {
+    if (event?.type === "approval.created" && event.data?.approval_id) {
+      this.showApproval(event.data.approval_id);
+    } else if (event?.type === "approval.decided") {
+      this.hideApproval();
+    }
   }
 
   setSession(entity) {
