@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
-DEFAULT_AGORA_URL = "http://127.0.0.1:8765"
 DEFAULT_RUNTIME_URL = "http://127.0.0.1:8768"
 
 
@@ -27,7 +26,6 @@ class UIApp:
     """Что нужно серверу UI: файлы и куда проксировать API."""
 
     static_dir: Path
-    agora_url: str = DEFAULT_AGORA_URL
     runtime_url: str = DEFAULT_RUNTIME_URL
     agent_token: str | None = None
 
@@ -36,14 +34,12 @@ class UIApp:
         if not static.is_dir():
             raise ValueError(f"static dir does not exist: {static}")
         object.__setattr__(self, "static_dir", static)
-        object.__setattr__(self, "agora_url", _url(self.agora_url, "agora_url"))
         object.__setattr__(self, "runtime_url", _url(self.runtime_url, "runtime_url"))
         if self.agent_token is not None and not self.agent_token.strip():
             raise ValueError("agent_token must be non-empty or None")
 
 
 def build_app(
-    agora_url: str = DEFAULT_AGORA_URL,
     runtime_url: str = DEFAULT_RUNTIME_URL,
     static_dir: Path | str | None = None,
     agent_token: str | None = None,
@@ -51,14 +47,12 @@ def build_app(
     """Собрать конфигурацию UI; по умолчанию — пакетный `static/`."""
     return UIApp(
         static_dir=Path(static_dir) if static_dir is not None else default_static_dir(),
-        agora_url=agora_url,
         runtime_url=runtime_url,
         agent_token=agent_token,
     )
 
 
 __all__ = [
-    "DEFAULT_AGORA_URL",
     "DEFAULT_RUNTIME_URL",
     "UIApp",
     "build_app",

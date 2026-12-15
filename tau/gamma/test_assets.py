@@ -47,8 +47,8 @@ def test_panel_contract_and_readonly() -> None:
 
 def test_api_client_declares_version() -> None:
     api = read("api.js")
-    assert "X-Agora-Api" in api
     assert "X-Hellen-Api" in api
+    assert "X-Agora-Api" not in api
     assert "/api/v1/entities" in api
     assert "/api/v1/capabilities" in api
     assert "subscribeRuntimeEvents" in api

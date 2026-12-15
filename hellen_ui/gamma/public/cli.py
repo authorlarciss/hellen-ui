@@ -7,11 +7,7 @@ import os
 import sys
 from pathlib import Path
 
-from hellen_ui.gamma.public.app import (
-    DEFAULT_AGORA_URL,
-    DEFAULT_RUNTIME_URL,
-    build_app,
-)
+from hellen_ui.gamma.public.app import DEFAULT_RUNTIME_URL, build_app
 from hellen_ui.gamma.public.server import serve
 from hellen_ui.psi.contracts.mu import __version__
 
@@ -20,7 +16,6 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="hellen-ui", description="архив и панель агентов")
     parser.add_argument("--host", default="127.0.0.1", help="адрес UI")
     parser.add_argument("--port", type=int, default=8766, help="порт UI")
-    parser.add_argument("--agora", default=DEFAULT_AGORA_URL, help="URL archive API")
     parser.add_argument(
         "--runtime",
         default=DEFAULT_RUNTIME_URL,
@@ -44,7 +39,6 @@ def main(argv: list[str] | None = None) -> int:
 
     namespace = _parser().parse_args(args)
     app = build_app(
-        agora_url=namespace.agora,
         runtime_url=namespace.runtime,
         static_dir=namespace.static,
         agent_token=namespace.agent_token,
@@ -52,7 +46,7 @@ def main(argv: list[str] | None = None) -> int:
     server = serve(app, host=namespace.host, port=namespace.port)
     print(
         f"hellen-ui {__version__}: http://{namespace.host}:{namespace.port}/ "
-        f"-> runtime {app.runtime_url}, archive {app.agora_url}"
+        f"-> runtime {app.runtime_url}"
     )
     try:
         server.serve_forever()

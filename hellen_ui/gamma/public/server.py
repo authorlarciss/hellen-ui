@@ -1,8 +1,7 @@
 """Локальный сервер UI: статика и same-origin proxy.
 
-`/api/v1/entities*` идёт в archive API, остальные `/api/v1/*` — в unified
-runtime API. SSE (`/api/v1/events`, `/messages/stream`) проксируется без
-буферизации.
+Все `/api/v1/*` (включая entities) идут в unified runtime API.
+SSE (`/api/v1/events`, `/messages/stream`) проксируется без буферизации.
 """
 
 from __future__ import annotations
@@ -21,8 +20,6 @@ from hellen_ui.gamma.public.app import UIApp
 
 logger = logging.getLogger(__name__)
 
-#: Заголовок версии archive API.
-API_HEADER = "X-Agora-Api"
 #: Заголовок версии unified runtime API.
 RUNTIME_HEADER = "X-Hellen-Api"
 API_VERSION = "1"
@@ -42,7 +39,6 @@ FORWARD_HEADERS = frozenset(
         "cache-control",
         "content-type",
         "last-event-id",
-        "x-agora-api",
         "x-hellen-api",
     }
 )
@@ -132,22 +128,8 @@ def make_handler(app: UIApp) -> type[BaseHTTPRequestHandler]:
             body: bytes | None,
             stream: bool,
         ) -> None:
-            path = parsed.path
-            if path == "/api/v1" or path.startswith("/api/v1/entities"):
-                self._proxy(
-                    parsed,
-                    base=self.ui.agora_url,
-                    api_header=API_HEADER,
-                    backend="archive",
-                    method=method,
-                    body=body,
-                )
-                return
             self._proxy(
                 parsed,
-                base=self.ui.runtime_url,
-                api_header=RUNTIME_HEADER,
-                backend="runtime",
                 method=method,
                 body=body,
                 stream=stream,
@@ -190,28 +172,17 @@ def make_handler(app: UIApp) -> type[BaseHTTPRequestHandler]:
             self,
             parsed: Any,
             *,
-            base: str,
-            api_header: str,
-            backend: str,
             method: str = "GET",
             body: bytes | None = None,
             stream: bool = False,
-            target_path: str | None = None,
         ) -> None:
-            path = target_path if target_path is not None else parsed.path
-            if not base:
-                self._json(
-                    502,
-                    {"error": {"code": f"{backend}_unavailable", "message": "no backend URL"}},
-                )
-                return
-            target = base + path
+            target = self.ui.runtime_url + parsed.path
             if parsed.query:
                 target += "?" + parsed.query
             headers: dict[str, str] = {
                 key: value for key, value in self.headers.items() if key.lower() in FORWARD_HEADERS
             }
-            headers[api_header] = API_VERSION
+            headers[RUNTIME_HEADER] = API_VERSION
             if self.ui.agent_token is not None:
                 headers["Authorization"] = f"Bearer {self.ui.agent_token}"
             request = Request(target, data=body, headers=headers, method=method)
@@ -220,7 +191,7 @@ def make_handler(app: UIApp) -> type[BaseHTTPRequestHandler]:
                     request, timeout=STREAM_TIMEOUT if stream else PROXY_TIMEOUT
                 ) as response:
                     if stream:
-                        self._send_stream(response.status, response.headers, api_header=api_header)
+                        self._send_stream(response.status, response.headers)
                         try:
                             while True:
                                 chunk = response.read(1024)
@@ -231,20 +202,15 @@ def make_handler(app: UIApp) -> type[BaseHTTPRequestHandler]:
                         except (BrokenPipeError, ConnectionResetError):
                             pass
                         return
-                    self._send(
-                        response.status,
-                        response.read(),
-                        response.headers,
-                        api_header=api_header,
-                    )
+                    self._send(response.status, response.read(), response.headers)
             except HTTPError as error:
-                self._send(error.code, error.read(), error.headers, api_header=api_header)
+                self._send(error.code, error.read(), error.headers)
             except URLError as error:
                 self._json(
                     502,
                     {
                         "error": {
-                            "code": f"{backend}_unavailable",
+                            "code": "runtime_unavailable",
                             "message": str(error.reason),
                         }
                     },
@@ -254,21 +220,21 @@ def make_handler(app: UIApp) -> type[BaseHTTPRequestHandler]:
                     504,
                     {
                         "error": {
-                            "code": f"{backend}_timeout",
-                            "message": f"{backend} did not answer",
+                            "code": "runtime_timeout",
+                            "message": "runtime did not answer",
                         }
                     },
                 )
             except (BrokenPipeError, ConnectionResetError):
                 pass
 
-        def _send_stream(self, status: int, headers: Any, *, api_header: str) -> None:
+        def _send_stream(self, status: int, headers: Any) -> None:
             self.send_response(status)
             content_type = headers.get("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Content-Type", content_type)
             self.send_header("Cache-Control", "no-cache")
             self.send_header("X-Accel-Buffering", "no")
-            self.send_header(api_header, headers.get(api_header, API_VERSION))
+            self.send_header(RUNTIME_HEADER, headers.get(RUNTIME_HEADER, API_VERSION))
             self.send_header("Connection", "close")
             self.end_headers()
 
@@ -277,8 +243,6 @@ def make_handler(app: UIApp) -> type[BaseHTTPRequestHandler]:
             status: int,
             body: bytes,
             headers: Any,
-            *,
-            api_header: str,
         ) -> None:
             self.send_response(status)
             content_type = headers.get("Content-Type", "application/json; charset=utf-8")
@@ -287,7 +251,7 @@ def make_handler(app: UIApp) -> type[BaseHTTPRequestHandler]:
             etag = headers.get("ETag")
             if etag is not None:
                 self.send_header("ETag", etag)
-            self.send_header(api_header, headers.get(api_header, API_VERSION))
+            self.send_header(RUNTIME_HEADER, headers.get(RUNTIME_HEADER, API_VERSION))
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -314,7 +278,6 @@ def serve(app: UIApp, host: str = "127.0.0.1", port: int = 8766) -> ThreadingHTT
 
 
 __all__ = [
-    "API_HEADER",
     "API_VERSION",
     "MAX_BODY",
     "PROXY_TIMEOUT",

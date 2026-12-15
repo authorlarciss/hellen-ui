@@ -1,4 +1,3 @@
-const ARCHIVE_HEADER = "X-Agora-Api";
 const RUNTIME_HEADER = "X-Hellen-Api";
 const API_VERSION = "1";
 
@@ -68,15 +67,11 @@ function archiveParams({ kind = "", text = "", limit = 50, offset = 0 } = {}) {
 }
 
 export async function listEntities(options = {}) {
-  return request(`/api/v1/entities?${archiveParams(options).toString()}`, {
-    apiHeader: ARCHIVE_HEADER,
-  });
+  return request(`/api/v1/entities?${archiveParams(options).toString()}`);
 }
 
 export async function getEntity(id) {
-  return request(`/api/v1/entities/${encodeURIComponent(id)}`, {
-    apiHeader: ARCHIVE_HEADER,
-  });
+  return request(`/api/v1/entities/${encodeURIComponent(id)}`);
 }
 
 export async function getCapabilities() {

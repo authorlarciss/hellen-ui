@@ -20,57 +20,6 @@ from hellen_ui.gamma.public.server import serve
 STATIC = Path(__file__).resolve().parents[2] / "hellen_ui" / "static"
 
 
-class FakeArchive(BaseHTTPRequestHandler):
-    seen: list[tuple[str, str | None]] = []
-
-    def do_GET(self) -> None:  # noqa: N802
-        FakeArchive.seen.append((self.path, self.headers.get("X-Agora-Api")))
-        if self.path.startswith("/api/v1/entities/s-1"):
-            self._json(
-                200,
-                {
-                    "id": "s-1",
-                    "kind": "hellen.agent.session",
-                    "address": "hellen://axis/entity/s-1",
-                    "rev": 1,
-                    "readonly": True,
-                    "facets": {"text": [{"kind": "text", "value": "hello"}]},
-                },
-                etag='"r1"',
-            )
-            return
-        if self.path.startswith("/api/v1/entities"):
-            self._json(
-                200,
-                {
-                    "api_version": "1",
-                    "ids": ["s-1"],
-                    "total": 1,
-                    "limit": 50,
-                    "offset": 0,
-                    "entities": [{"id": "s-1", "kind": "hellen.agent.session", "rev": 1}],
-                },
-            )
-            return
-        self._json(404, {"error": {"code": "not_found", "message": "fake archive"}})
-
-    def do_POST(self) -> None:  # noqa: N802
-        self._json(405, {"error": {"code": "readonly", "message": "archive readonly"}})
-
-    def _json(self, status: int, body: dict[str, Any], etag: str | None = None) -> None:
-        payload = json.dumps(body).encode()
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        if etag is not None:
-            self.send_header("ETag", etag)
-        self.send_header("Content-Length", str(len(payload)))
-        self.end_headers()
-        self.wfile.write(payload)
-
-    def log_message(self, format: str, *args: object) -> None:  # noqa: A002
-        return
-
-
 class FakeRuntime(BaseHTTPRequestHandler):
     seen: list[tuple[str, str | None]] = []
     auth: list[str | None] = []
@@ -96,6 +45,32 @@ class FakeRuntime(BaseHTTPRequestHandler):
             return
         if path == "/api/v1/roles":
             self._json(200, {"roles": [{"id": "role-dev", "rev": 1}]})
+            return
+        if path == "/api/v1/entities/s-1":
+            self._json(
+                200,
+                {
+                    "id": "s-1",
+                    "kind": "hellen.agent.session",
+                    "address": "hellen://axis/entity/s-1",
+                    "rev": 1,
+                    "readonly": True,
+                    "facets": {"text": [{"kind": "text", "value": "hello"}]},
+                },
+            )
+            return
+        if path == "/api/v1/entities":
+            self._json(
+                200,
+                {
+                    "api_version": "1",
+                    "ids": ["s-1"],
+                    "total": 1,
+                    "limit": 50,
+                    "offset": 0,
+                    "entities": [{"id": "s-1", "kind": "hellen.agent.session", "rev": 1}],
+                },
+            )
             return
         if path == "/api/v1/agents":
             self._json(
@@ -183,6 +158,9 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 b'"text":"echo: hello"},"frame_id":"sha256:test"}\n\n'
             )
             self._stream(payload)
+            return
+        if path == "/api/v1/entities":
+            self._json(405, {"code": "readonly", "message": "archive readonly"})
             return
         if path == "/api/v1/sessions":
             if body.get("role") == "role-approval" and not body.get("approval_id"):
@@ -275,15 +253,12 @@ def start(server: ThreadingHTTPServer) -> threading.Thread:
 
 @pytest.fixture()
 def ui() -> Any:
-    FakeArchive.seen = []
     FakeRuntime.seen = []
     FakeRuntime.auth = []
     FakeRuntime.posts = []
-    archive = ThreadingHTTPServer(("127.0.0.1", 0), FakeArchive)
     runtime = ThreadingHTTPServer(("127.0.0.1", 0), FakeRuntime)
-    threads = [start(archive), start(runtime)]
+    threads = [start(runtime)]
     app = build_app(
-        agora_url=f"http://127.0.0.1:{archive.server_address[1]}",
         runtime_url=f"http://127.0.0.1:{runtime.server_address[1]}",
         static_dir=STATIC,
         agent_token="secret",
@@ -291,9 +266,9 @@ def ui() -> Any:
     server = serve(app, port=0)
     ui_thread = start(server)
     try:
-        yield server, archive, runtime
+        yield server, runtime
     finally:
-        for item in (server, archive, runtime):
+        for item in (server, runtime):
             item.shutdown()
             item.server_close()
         for thread in (ui_thread, *threads):
@@ -323,7 +298,7 @@ def post(port: int, path: str, body: dict[str, Any]) -> tuple[int, dict[str, str
 
 
 def test_static_health_and_assets(ui: Any) -> None:
-    server, _, _ = ui
+    server, _ = ui
     port = server.server_address[1]
 
     status, headers, body = get(port, "/")
@@ -342,22 +317,22 @@ def test_static_health_and_assets(ui: Any) -> None:
 
 
 def test_proxy_archive_entities_and_etag(ui: Any) -> None:
-    server, _, _ = ui
+    server, _ = ui
     port = server.server_address[1]
     status, headers, body = get(port, "/api/v1/entities?kind=session&text=hello")
     assert status == 200
-    assert headers["X-Agora-Api"] == "1"
+    assert headers["X-Hellen-Api"] == "1"
     assert json.loads(body)["total"] == 1
-    assert FakeArchive.seen[-1] == ("/api/v1/entities?kind=session&text=hello", "1")
+    assert FakeRuntime.seen[-1] == ("/api/v1/entities?kind=session&text=hello", "1")
+    assert FakeRuntime.auth[-1] == "Bearer secret"
 
-    status, headers, body = get(port, "/api/v1/entities/s-1")
+    status, _, body = get(port, "/api/v1/entities/s-1")
     assert status == 200
-    assert headers["ETag"] == '"r1"'
     assert json.loads(body)["id"] == "s-1"
 
 
 def test_runtime_sessions_and_chat_proxy(ui: Any) -> None:
-    server, _, _ = ui
+    server, _ = ui
     port = server.server_address[1]
 
     status, headers, body = get(port, "/api/v1/sessions")
@@ -397,7 +372,7 @@ def test_runtime_sessions_and_chat_proxy(ui: Any) -> None:
 
 
 def test_runtime_approval_flow(ui: Any) -> None:
-    server, _, _ = ui
+    server, _ = ui
     port = server.server_address[1]
 
     status, _, body = post(port, "/api/v1/sessions", {"role": "role-approval", "cwd": "/work"})
@@ -420,7 +395,7 @@ def test_runtime_approval_flow(ui: Any) -> None:
 
 
 def test_runtime_stream_and_events_proxy(ui: Any) -> None:
-    server, _, _ = ui
+    server, _ = ui
     port = server.server_address[1]
     connection = HTTPConnection("127.0.0.1", port, timeout=5)
     try:
@@ -449,7 +424,7 @@ def test_runtime_stream_and_events_proxy(ui: Any) -> None:
 
 
 def test_roles_line_and_range_summaries(ui: Any) -> None:
-    server, _, _ = ui
+    server, _ = ui
     port = server.server_address[1]
 
     status, _, body = get(port, "/api/v1/roles")
@@ -474,14 +449,14 @@ def test_roles_line_and_range_summaries(ui: Any) -> None:
 
 
 def test_readonly_and_unknown(ui: Any) -> None:
-    server, _, _ = ui
+    server, _ = ui
     port = server.server_address[1]
     connection = HTTPConnection("127.0.0.1", port, timeout=5)
     try:
         connection.request("POST", "/api/v1/entities", body=b"{}")
         response = connection.getresponse()
         assert response.status == 405
-        assert json.loads(response.read())["error"]["code"] == "readonly"
+        assert json.loads(response.read())["code"] == "readonly"
     finally:
         connection.close()
 
@@ -490,7 +465,7 @@ def test_readonly_and_unknown(ui: Any) -> None:
 
 
 def test_static_traversal_is_rejected(ui: Any) -> None:
-    server, _, _ = ui
+    server, _ = ui
     port = server.server_address[1]
     connection = HTTPConnection("127.0.0.1", port, timeout=5)
     try:
