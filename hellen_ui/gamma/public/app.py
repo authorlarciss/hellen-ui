@@ -8,8 +8,6 @@ from urllib.parse import urlsplit
 
 DEFAULT_AGORA_URL = "http://127.0.0.1:8765"
 DEFAULT_RUNTIME_URL = "http://127.0.0.1:8768"
-#: Deprecated compatibility alias; runtime API is the default now.
-DEFAULT_AGENT_URL = DEFAULT_RUNTIME_URL
 
 
 def default_static_dir() -> Path:
@@ -60,7 +58,6 @@ def build_app(
 
 
 __all__ = [
-    "DEFAULT_AGENT_URL",
     "DEFAULT_AGORA_URL",
     "DEFAULT_RUNTIME_URL",
     "UIApp",

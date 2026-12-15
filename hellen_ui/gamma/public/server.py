@@ -25,8 +25,6 @@ logger = logging.getLogger(__name__)
 API_HEADER = "X-Agora-Api"
 #: Заголовок версии unified runtime API.
 RUNTIME_HEADER = "X-Hellen-Api"
-#: Совместимый экспорт: раньше это был заголовок agent API.
-AGENT_HEADER = RUNTIME_HEADER
 API_VERSION = "1"
 
 #: Таймаут обычного прокси-запроса.
@@ -316,7 +314,6 @@ def serve(app: UIApp, host: str = "127.0.0.1", port: int = 8766) -> ThreadingHTT
 
 
 __all__ = [
-    "AGENT_HEADER",
     "API_HEADER",
     "API_VERSION",
     "MAX_BODY",
