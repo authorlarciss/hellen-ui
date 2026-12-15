@@ -93,6 +93,14 @@ def test_line_and_range_summary_controls() -> None:
     assert "scheduleTurnsReload" in panels
     assert "scheduleReload" in panels
     assert "debounce" in api and "debounce" in panels
+    assert "getAgentApproval" in api
+    assert "approvalMetaLines" in api and "approvalDecisionLine" in api
+    assert "loadApprovalDetails" in panels
+    assert "tool_name" in panels
+    assert "tool_call_id" in panels
+    assert "input_hash" in panels
+    assert "decided_by" in panels
+    assert "reason" in api
     assert "archivePanel.handleRuntimeEvent" in read("app.js")
 
 

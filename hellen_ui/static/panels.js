@@ -1,12 +1,16 @@
 import {
+  approvalDecisionLine,
+  approvalMetaLines,
   approveAgentApproval,
   createAgentRangeSummary,
   createAgentSession,
   debounce,
+  getAgentApproval,
   getAgentLine,
   getAgentSteps,
   getAgentTurns,
   getEntity,
+  listAgentApprovals,
   listAgentRangeSummaries,
   listAgentRoles,
   listAgentSessions,
@@ -302,8 +306,10 @@ export class AgentPanel extends Panel {
         <button type="submit">Создать сессию</button>
       </form>
       <div id="agent-approval" class="notice" hidden>
-        <span id="agent-approval-text"></span>
-        <button type="button" id="agent-approve">Одобрить и создать</button>
+        <div id="agent-approval-text"></div>
+        <div id="agent-approval-meta" class="meta" hidden></div>
+        <div id="agent-approval-decision" class="meta" hidden></div>
+        <button type="button" id="agent-approve">Одобрить</button>
       </div>
       <div id="agent-sessions" class="session-list"></div>
       <div class="panel-head"><h3>Агенты</h3><span id="agent-agents-count" class="muted"></span></div>
@@ -403,11 +409,70 @@ export class AgentPanel extends Panel {
   showApproval(approvalId, info = {}) {
     const box = this.root?.querySelector("#agent-approval");
     if (!box) return;
-    this.approvalInfo = { approvalId, ...info };
+    const previous =
+      this.approvalInfo?.approvalId === approvalId ? this.approvalInfo : {};
+    this.approvalInfo = { ...previous, ...info, approvalId };
+    if (info.sessionId && !this.approvalInfo.session_id) {
+      this.approvalInfo.session_id = info.sessionId;
+    }
+    this.renderApproval();
+    if (!this.approvalInfo.detailsLoaded && !this.hasApprovalMetadata(this.approvalInfo)) {
+      void this.loadApprovalDetails(approvalId);
+    }
+  }
+
+  hasApprovalMetadata(data) {
+    return Boolean(data?.tool_name || data?.tool_call_id || data?.input_hash);
+  }
+
+  async loadApprovalDetails(approvalId) {
+    if (!approvalId) return;
+    let detail = null;
+    try {
+      detail = await getAgentApproval(approvalId);
+    } catch {
+      try {
+        const list = await listAgentApprovals();
+        detail = (list.approvals ?? []).find((item) => item.id === approvalId) ?? null;
+      } catch (problem) {
+        this.context?.status?.(`approval metadata недоступны: ${problem.message ?? problem}`);
+      }
+    }
+    if (this.approvalInfo?.approvalId !== approvalId) return;
+    this.approvalInfo = {
+      ...this.approvalInfo,
+      ...(detail ?? {}),
+      approvalId,
+      detailsLoaded: true,
+    };
+    this.renderApproval();
+  }
+
+  renderApproval() {
+    const box = this.root?.querySelector("#agent-approval");
+    const info = this.approvalInfo;
+    if (!box || !info) return;
     box.hidden = false;
-    const suffix = info.sessionId ? ` · сессия ${info.sessionId}` : "";
-    this.root.querySelector("#agent-approval-text").textContent =
-      `Требуется одобрение: ${approvalId}${suffix}`;
+    const decided = Boolean(info.decided_by || (info.status && info.status !== "pending"));
+    const text = this.root.querySelector("#agent-approval-text");
+    text.textContent = decided
+      ? `Одобрение ${info.status ?? "decided"}: ${info.approvalId}`
+      : `Требуется одобрение: ${info.approvalId}`;
+    const meta = this.root.querySelector("#agent-approval-meta");
+    const metaText = approvalMetaLines(info).join(" · ");
+    meta.textContent = metaText;
+    meta.hidden = metaText === "";
+    const decision = this.root.querySelector("#agent-approval-decision");
+    const decisionText = approvalDecisionLine(info);
+    decision.textContent = decisionText;
+    decision.hidden = decisionText === "";
+    const button = this.root.querySelector("#agent-approve");
+    if (button) {
+      button.textContent = this.pending?.role && this.pending?.cwd
+        ? "Одобрить и создать"
+        : "Одобрить";
+      button.hidden = decided;
+    }
   }
 
   hideApproval() {
@@ -452,7 +517,10 @@ export class AgentPanel extends Panel {
     button.disabled = true;
     this.showError("");
     try {
-      await approveAgentApproval(approvalId);
+      const approval = await approveAgentApproval(approvalId);
+      if (approval && typeof approval === "object") {
+        this.showApproval(approvalId, approval);
+      }
       if (pending?.role && pending?.cwd) {
         const payload = await createAgentSession({
           role: pending.role,
@@ -902,11 +970,7 @@ export class AgentPanel extends Panel {
     if (type === "approval.created") {
       const approvalId = data.approval_id ?? data.id;
       if (!approvalId) return;
-      this.showApproval(approvalId, {
-        sessionId: data.session_id,
-        role: data.role,
-        cwd: data.cwd,
-      });
+      this.showApproval(approvalId, {...data, sessionId: data.session_id});
       if (!data.session_id && data.role && data.cwd) {
         this.pending = { role: data.role, cwd: data.cwd, approvalId };
       } else {
@@ -916,11 +980,16 @@ export class AgentPanel extends Panel {
       return;
     }
     if (type === "approval.decided") {
-      this.hideApproval();
+      const approvalId = data.id ?? data.approval_id;
+      if (approvalId) {
+        this.showApproval(approvalId, {...data, detailsLoaded: true});
+      } else {
+        this.hideApproval();
+      }
       this.pending = null;
-      this.context?.status?.(`одобрение ${data.id ?? data.approval_id ?? ""} решено`);
-      if (this.current && data.session_id === this.current && !this.busy) {
-        void this.loadTurns();
+      this.context?.status?.(`одобрение ${approvalId ?? ""} решено`);
+      if (this.current && data.session_id === this.current) {
+        this.scheduleTurnsReload();
       }
       return;
     }

@@ -145,6 +145,31 @@ export async function sendAgentMessage(sessionId, text, approvalId = null) {
   });
 }
 
+export async function getAgentApproval(approvalId) {
+  return request(`/api/v1/approvals/${encodeURIComponent(approvalId)}`);
+}
+
+export function approvalMetaLines(data = {}) {
+  const lines = [];
+  if (data.tool_name) lines.push(`tool_name: ${data.tool_name}`);
+  if (data.tool_call_id) lines.push(`tool_call_id: ${data.tool_call_id}`);
+  if (data.input_hash) lines.push(`input_hash: ${data.input_hash}`);
+  if (data.session_id) lines.push(`session: ${data.session_id}`);
+  if (data.role) lines.push(`role: ${data.role}`);
+  if (data.cwd) lines.push(`cwd: ${data.cwd}`);
+  return lines;
+}
+
+export function approvalDecisionLine(data = {}) {
+  const parts = [];
+  if (data.status && (data.status !== "pending" || data.decided_by || data.reason)) {
+    parts.push(`status: ${data.status}`);
+  }
+  if (data.decided_by) parts.push(`decided_by: ${data.decided_by}`);
+  if (data.reason) parts.push(`reason: ${data.reason}`);
+  return parts.join(" · ");
+}
+
 export async function approveAgentApproval(approvalId) {
   return request(`/api/v1/approvals/${encodeURIComponent(approvalId)}/approve`, {
     method: "POST",

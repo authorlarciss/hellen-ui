@@ -131,6 +131,20 @@ class FakeRuntime(BaseHTTPRequestHandler):
         if path == "/api/v1/approvals":
             self._json(200, {"approvals": []})
             return
+        if path == "/api/v1/approvals/approval_1":
+            self._json(
+                200,
+                {
+                    "id": "approval_1",
+                    "status": "pending",
+                    "tool_name": "workspace.write",
+                    "tool_call_id": "call-1",
+                    "input_hash": "sha256:abc",
+                    "decided_by": None,
+                    "reason": None,
+                },
+            )
+            return
         self._json(404, {"code": "not_found", "message": "fake runtime"})
 
     def do_POST(self) -> None:  # noqa: N802
@@ -380,6 +394,10 @@ def test_runtime_approval_flow(ui: Any) -> None:
     blocked = json.loads(body)
     assert blocked["code"] == "approval_required"
     assert blocked["approval_id"] == "approval_1"
+
+    status, _, body = get(port, "/api/v1/approvals/approval_1")
+    assert status == 200
+    assert json.loads(body)["tool_name"] == "workspace.write"
 
     status, _, body = post(port, "/api/v1/approvals/approval_1/approve", {})
     assert status == 200

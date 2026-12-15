@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  approvalDecisionLine,
+  approvalMetaLines,
   debounce,
+  getAgentApproval,
   listAgents,
   mapStreamEvent,
   normalizeRuntimeEvent,
@@ -180,6 +183,58 @@ test("listAgents calls runtime agents endpoint", async () => {
     const payload = await listAgents();
     assert.equal(payload.agents[0].agent_id, "ag-1");
     assert.equal(calls[0].url, "/api/v1/agents");
+    assert.equal(calls[0].options.headers["X-Hellen-Api"], "1");
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+
+test("approval metadata helpers expose tool fields and decision", () => {
+  const info = {
+    tool_name: "workspace.write",
+    tool_call_id: "call-1",
+    input_hash: "sha256:abc",
+    session_id: "s1",
+    status: "denied",
+    decided_by: "user:approver",
+    reason: "no",
+  };
+  assert.deepEqual(approvalMetaLines(info), [
+    "tool_name: workspace.write",
+    "tool_call_id: call-1",
+    "input_hash: sha256:abc",
+    "session: s1",
+  ]);
+  assert.equal(
+    approvalDecisionLine(info),
+    "status: denied · decided_by: user:approver · reason: no",
+  );
+});
+
+test("getAgentApproval loads full approval metadata", async () => {
+  const previousFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, options });
+    return new Response(
+      JSON.stringify({
+        id: "a1",
+        tool_name: "workspace.write",
+        tool_call_id: "call-1",
+        input_hash: "sha256:abc",
+        decided_by: "user:x",
+        reason: "ok",
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  };
+  try {
+    const approval = await getAgentApproval("a1");
+    assert.equal(approval.tool_name, "workspace.write");
+    assert.equal(approval.input_hash, "sha256:abc");
+    assert.equal(approval.decided_by, "user:x");
+    assert.equal(calls[0].url, "/api/v1/approvals/a1");
     assert.equal(calls[0].options.headers["X-Hellen-Api"], "1");
   } finally {
     globalThis.fetch = previousFetch;

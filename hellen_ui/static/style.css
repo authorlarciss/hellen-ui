@@ -159,6 +159,8 @@ button:disabled, textarea:disabled { opacity: 0.55; cursor: not-allowed; }
   font-size: 0.85rem;
   margin-bottom: 0.8rem;
 }
+.notice .meta { margin-top: 0.3rem; overflow-wrap: anywhere; }
+.notice button { margin-top: 0.5rem; }
 .error { color: var(--bad); font-size: 0.85rem; margin: 0.5rem 0; }
 .composer { display: grid; gap: 0.5rem; }
 .composer textarea { min-height: 90px; resize: vertical; }
