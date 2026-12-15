@@ -65,6 +65,7 @@ def test_line_and_range_summary_controls() -> None:
     assert "agent-context" in panels
     assert "getAgentRead" in api
     assert "getAgentSteps" in api
+    assert "/api/v1/roles" in api
     assert "listAgentRoles" in panels
 
 

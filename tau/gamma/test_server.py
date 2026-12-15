@@ -94,6 +94,12 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 {"sessions": [{"id": "s-1", "role": "role-dev", "role_rev": 1}]},
             )
             return
+        if path == "/api/v1/roles":
+            self._json(200, {"roles": [{"id": "role-dev", "rev": 1}]})
+            return
+        if path == "/api/v1/sessions/s-1/range-summaries":
+            self._json(200, {"session_id": "s-1", "summaries": []})
+            return
         if path == "/api/v1/sessions/s-1/history" or path == "/api/v1/sessions/s-1/read":
             self._json(
                 200,
@@ -185,6 +191,23 @@ class FakeRuntime(BaseHTTPRequestHandler):
         if path == "/api/v1/approvals/approval_1/approve":
             self._json(200, {"id": "approval_1", "status": "approved"})
             return
+        if path == "/api/v1/sessions/s-1/line":
+            tip = body.get("tip") or body.get("turn_id")
+            self._json(200, {"session_id": "s-1", "tip": tip, "line_tip": tip})
+            return
+        if path == "/api/v1/sessions/s-1/range-summaries":
+            self._json(
+                200,
+                {
+                    "summary": {
+                        "id": "sum-1",
+                        "text": "summary",
+                        "turns": body.get("turns", []),
+                        "ratio": body.get("ratio"),
+                    }
+                },
+            )
+            return
         if path == "/api/v1/sessions/s-1/messages":
             self._json(
                 200,
@@ -223,37 +246,6 @@ class FakeRuntime(BaseHTTPRequestHandler):
         return
 
 
-class FakeLegacyAgent(BaseHTTPRequestHandler):
-    seen: list[tuple[str, str | None]] = []
-
-    def do_GET(self) -> None:  # noqa: N802
-        FakeLegacyAgent.seen.append((self.path, self.headers.get("X-Agent-Api")))
-        if self.path.endswith("/range-summaries"):
-            self._json(200, {"session_id": "s-1", "summaries": []})
-            return
-        self._json(404, {"error": {"code": "not_found", "message": "fake legacy"}})
-
-    def do_POST(self) -> None:  # noqa: N802
-        FakeLegacyAgent.seen.append((self.path, self.headers.get("X-Agent-Api")))
-        length = int(self.headers.get("Content-Length", "0"))
-        self.rfile.read(length)
-        if self.path.endswith("/line"):
-            self._json(200, {"session_id": "s-1", "tip": "t-1"})
-            return
-        self._json(404, {"error": {"code": "not_found", "message": "fake legacy"}})
-
-    def _json(self, status: int, body: dict[str, Any]) -> None:
-        payload = json.dumps(body).encode()
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(payload)))
-        self.end_headers()
-        self.wfile.write(payload)
-
-    def log_message(self, format: str, *args: object) -> None:  # noqa: A002
-        return
-
-
 def start(server: ThreadingHTTPServer) -> threading.Thread:
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -266,24 +258,21 @@ def ui() -> Any:
     FakeRuntime.seen = []
     FakeRuntime.auth = []
     FakeRuntime.posts = []
-    FakeLegacyAgent.seen = []
     archive = ThreadingHTTPServer(("127.0.0.1", 0), FakeArchive)
     runtime = ThreadingHTTPServer(("127.0.0.1", 0), FakeRuntime)
-    legacy = ThreadingHTTPServer(("127.0.0.1", 0), FakeLegacyAgent)
-    threads = [start(archive), start(runtime), start(legacy)]
+    threads = [start(archive), start(runtime)]
     app = build_app(
         agora_url=f"http://127.0.0.1:{archive.server_address[1]}",
         runtime_url=f"http://127.0.0.1:{runtime.server_address[1]}",
-        legacy_agent_url=f"http://127.0.0.1:{legacy.server_address[1]}",
         static_dir=STATIC,
         agent_token="secret",
     )
     server = serve(app, port=0)
     ui_thread = start(server)
     try:
-        yield server, archive, runtime, legacy
+        yield server, archive, runtime
     finally:
-        for item in (server, archive, runtime, legacy):
+        for item in (server, archive, runtime):
             item.shutdown()
             item.server_close()
         for thread in (ui_thread, *threads):
@@ -313,7 +302,7 @@ def post(port: int, path: str, body: dict[str, Any]) -> tuple[int, dict[str, str
 
 
 def test_static_health_and_assets(ui: Any) -> None:
-    server, _, _, _ = ui
+    server, _, _ = ui
     port = server.server_address[1]
 
     status, headers, body = get(port, "/")
@@ -332,7 +321,7 @@ def test_static_health_and_assets(ui: Any) -> None:
 
 
 def test_proxy_archive_entities_and_etag(ui: Any) -> None:
-    server, _, _, _ = ui
+    server, _, _ = ui
     port = server.server_address[1]
     status, headers, body = get(port, "/api/v1/entities?kind=session&text=hello")
     assert status == 200
@@ -347,7 +336,7 @@ def test_proxy_archive_entities_and_etag(ui: Any) -> None:
 
 
 def test_runtime_sessions_and_chat_proxy(ui: Any) -> None:
-    server, _, _, _ = ui
+    server, _, _ = ui
     port = server.server_address[1]
 
     status, headers, body = get(port, "/api/v1/sessions")
@@ -382,7 +371,7 @@ def test_runtime_sessions_and_chat_proxy(ui: Any) -> None:
 
 
 def test_runtime_approval_flow(ui: Any) -> None:
-    server, _, _, _ = ui
+    server, _, _ = ui
     port = server.server_address[1]
 
     status, _, body = post(port, "/api/v1/sessions", {"role": "role-approval", "cwd": "/work"})
@@ -405,7 +394,7 @@ def test_runtime_approval_flow(ui: Any) -> None:
 
 
 def test_runtime_stream_and_events_proxy(ui: Any) -> None:
-    server, _, _, _ = ui
+    server, _, _ = ui
     port = server.server_address[1]
     connection = HTTPConnection("127.0.0.1", port, timeout=5)
     try:
@@ -431,25 +420,33 @@ def test_runtime_stream_and_events_proxy(ui: Any) -> None:
     assert b"event: approval.created" in events_body
 
 
-def test_legacy_line_and_range_fallback(ui: Any) -> None:
-    server, _, _, _ = ui
+def test_roles_line_and_range_summaries(ui: Any) -> None:
+    server, _, _ = ui
     port = server.server_address[1]
+
+    status, _, body = get(port, "/api/v1/roles")
+    assert status == 200
+    assert json.loads(body)["roles"][0]["id"] == "role-dev"
 
     status, _, body = post(port, "/api/v1/sessions/s-1/line", {"tip": "t-1"})
     assert status == 200
     assert json.loads(body)["tip"] == "t-1"
-    assert FakeLegacyAgent.seen[-1] == ("/api/v1/agent/sessions/s-1/line", "1")
 
     status, _, body = get(port, "/api/v1/sessions/s-1/range-summaries")
     assert status == 200
-    assert FakeLegacyAgent.seen[-1] == (
-        "/api/v1/agent/sessions/s-1/range-summaries",
-        "1",
+    assert json.loads(body)["summaries"] == []
+
+    status, _, body = post(
+        port,
+        "/api/v1/sessions/s-1/range-summaries",
+        {"turns": ["t-1", "t-2"], "ratio": 0.5},
     )
+    assert status == 200
+    assert json.loads(body)["summary"]["id"] == "sum-1"
 
 
 def test_readonly_and_unknown(ui: Any) -> None:
-    server, _, _, _ = ui
+    server, _, _ = ui
     port = server.server_address[1]
     connection = HTTPConnection("127.0.0.1", port, timeout=5)
     try:
@@ -465,7 +462,7 @@ def test_readonly_and_unknown(ui: Any) -> None:
 
 
 def test_static_traversal_is_rejected(ui: Any) -> None:
-    server, _, _, _ = ui
+    server, _, _ = ui
     port = server.server_address[1]
     connection = HTTPConnection("127.0.0.1", port, timeout=5)
     try:

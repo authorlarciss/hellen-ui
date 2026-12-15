@@ -27,11 +27,6 @@ def _parser() -> argparse.ArgumentParser:
         help="URL unified runtime API",
     )
     parser.add_argument(
-        "--agent",
-        default=None,
-        help="legacy agent URL для line/range-summaries fallback (deprecated)",
-    )
-    parser.add_argument(
         "--agent-token",
         default=os.environ.get("HELLEN_RUNTIME_TOKEN") or os.environ.get("HELLEN_AGENT_TOKEN"),
         help="Bearer-токен runtime",
@@ -51,7 +46,6 @@ def main(argv: list[str] | None = None) -> int:
     app = build_app(
         agora_url=namespace.agora,
         runtime_url=namespace.runtime,
-        legacy_agent_url=namespace.agent,
         static_dir=namespace.static,
         agent_token=namespace.agent_token,
     )

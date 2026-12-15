@@ -99,13 +99,7 @@ export async function getAgentSession(sessionId) {
 }
 
 export async function listAgentRoles() {
-  const payload = await listEntities({ kind: "role", limit: 200 });
-  const roles = (payload.entities ?? []).map((entity) => ({
-    id: entity.id,
-    rev: entity.rev,
-    kind: entity.kind,
-  }));
-  return { roles };
+  return request("/api/v1/roles");
 }
 
 export async function getAgentTurns(sessionId) {

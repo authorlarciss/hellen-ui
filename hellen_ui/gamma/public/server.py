@@ -2,8 +2,7 @@
 
 `/api/v1/entities*` идёт в archive API, остальные `/api/v1/*` — в unified
 runtime API. SSE (`/api/v1/events`, `/messages/stream`) проксируется без
-буферизации. `/api/v1/sessions/{id}/line` POST и `/range-summaries` пока
-имеют legacy fallback на старый agent API, если он передан в конфиге.
+буферизации.
 """
 
 from __future__ import annotations
@@ -47,7 +46,6 @@ FORWARD_HEADERS = frozenset(
         "last-event-id",
         "x-agora-api",
         "x-hellen-api",
-        "x-agent-api",
     }
 )
 
@@ -147,19 +145,6 @@ def make_handler(app: UIApp) -> type[BaseHTTPRequestHandler]:
                     body=body,
                 )
                 return
-            legacy_path = self._legacy_agent_path(method, path)
-            if legacy_path is not None:
-                self._proxy(
-                    parsed,
-                    base=self.ui.legacy_agent_url or "",
-                    api_header="X-Agent-Api",
-                    backend="agent",
-                    method=method,
-                    body=body,
-                    stream=stream,
-                    target_path=legacy_path,
-                )
-                return
             self._proxy(
                 parsed,
                 base=self.ui.runtime_url,
@@ -169,16 +154,6 @@ def make_handler(app: UIApp) -> type[BaseHTTPRequestHandler]:
                 body=body,
                 stream=stream,
             )
-
-        def _legacy_agent_path(self, method: str, path: str) -> str | None:
-            """Временный fallback для операций, которых ещё нет в runtime API."""
-            if self.ui.legacy_agent_url is None:
-                return None
-            if not path.startswith("/api/v1/sessions/"):
-                return None
-            if path.endswith("/range-summaries") or (method == "POST" and path.endswith("/line")):
-                return path.replace("/api/v1/", "/api/v1/agent/", 1)
-            return None
 
         def _body(self) -> bytes | None:
             length = self.headers.get("Content-Length")
@@ -239,7 +214,7 @@ def make_handler(app: UIApp) -> type[BaseHTTPRequestHandler]:
                 key: value for key, value in self.headers.items() if key.lower() in FORWARD_HEADERS
             }
             headers[api_header] = API_VERSION
-            if backend in {"runtime", "agent"} and self.ui.agent_token is not None:
+            if self.ui.agent_token is not None:
                 headers["Authorization"] = f"Bearer {self.ui.agent_token}"
             request = Request(target, data=body, headers=headers, method=method)
             try:
