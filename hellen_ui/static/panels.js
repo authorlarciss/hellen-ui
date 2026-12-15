@@ -439,6 +439,7 @@ export class AgentPanel extends Panel {
       }
     }
     if (this.approvalInfo?.approvalId !== approvalId) return;
+    if (this.approvalInfo.detailsLoaded) return;
     this.approvalInfo = {
       ...this.approvalInfo,
       ...(detail ?? {}),
