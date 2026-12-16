@@ -53,22 +53,29 @@
 ## Фронтенд
 
 - Нативные ES-модули, без сборщика и зависимостей.
-- `Panel` — контракт: `mount(root, context)`, `destroy()`. Сейчас две
-  встроенные панели: `ArchivePanel` и `AgentPanel`.
-- `ArchivePanel`: форма `kind`/`text`/`limit`, список карточек, детальная
-  карточка с фасетами; состояние в query string.
-- `AgentPanel`: форма создания сессии (роль/каталог), список сессий,
-  текущая линия (`GET /line`) с чекбоксами непрерывного диапазона,
-  sibling-ветки (`POST /line`), range summary
-  (`POST/GET /range-summaries`), порог контекста по символам
+- Оболочка (`app.js`) — три режима (`agent` / `archive` / `editor`) и
+  настройки вне режимов; матрица `brand | modes`, per-mode рейл,
+  переключение экранов `#chat-screen`, `#archive-screen`,
+  `#editor-screen`, `#settings-screen`; статус runtime в шапке.
+- `Panel` — контракт: `mount(root, context)`, `destroy()`. Три панели:
+  `AgentPanel`, `ArchivePanel`, `SettingsPanel`.
+- `AgentPanel`: рейл разговоров (`listAgentSessions`), форма нового
+  разговора в ленте (`createAgentSession`, `approval_required` → approve
+  и повтор), текущая линия (`GET /line`) с ветками (`POST /line`),
+  выбор непрерывного диапазона и range summary, порог контекста
   (уведомление, без автосжатия), потоковая отправка
-  (`streamAgentMessage`), `frame_id`; роли берутся из `GET /roles`.
-  При `409 approval_required` панель показывает `approval_id` и кнопку
-  «Одобрить и создать»: approve, затем повторный POST с `approval_id`.
-  При недоступном рантайме — ошибка и отключённый composer.
-  Панель не пишет в архив, только в `/runtime`.
-- Все данные вставляются через `textContent`/DOM, а не `innerHTML` —
-  пользовательские строки не становятся разметкой.
+  (`streamAgentMessage`), tool steps и превью blob-изображений,
+  вложения, правая панель параметров, список агентов
+  (`GET /agents` + runtime-события). Черновики — per chat в памяти.
+- `ArchivePanel`: фильтры `kind`/`text`/`limit` в рейле (состояние в
+  query string), карточки, инспектор с фасетами; «Открыть чат» — только
+  для `kind=session`.
+- `SettingsPanel`: возможности runtime, настройки модели
+  (`GET/PUT /model-settings`), редактор ролей (`/roles`).
+- Редактор — заглушка режима (workspace-файлы и заметки — позже).
+- Все пользовательские данные вставляются через `textContent`/DOM, а не
+  `innerHTML` — пользовательские строки не становятся разметкой; через
+  `innerHTML` идут только статические шаблоны без данных.
 
 ## Контракт API
 

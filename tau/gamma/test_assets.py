@@ -23,6 +23,63 @@ def test_index_has_both_panels() -> None:
     assert "http://" not in index and "https://" not in index
 
 
+def test_three_mode_shell_matrix() -> None:
+    index = read("index.html")
+    css = read("style.css")
+    app = read("app.js")
+    # матрица: brand | modes, rail per-mode, три режима и настройки вне режимов
+    assert 'class="brandcell"' in index
+    assert 'class="mode-header"' in index
+    for mode in ("agent", "archive", "editor"):
+        assert f'data-mode="{mode}"' in index
+    assert 'data-mode="settings"' not in index
+    assert 'id="rail-agent"' in index
+    assert 'id="rail-archive"' in index
+    assert 'id="rail-editor"' in index
+    assert 'id="chat-screen"' in index
+    assert 'id="archive-screen"' in index
+    assert 'id="editor-screen"' in index
+    assert 'id="settings-screen"' in index
+    assert 'id="settings-link"' in index
+    assert "data-view=" not in index
+    assert "README" not in index
+    # переключение режимов и рейла в оболочке
+    assert "function setMode" in app
+    assert "SCREENS" in app and "RAILS" in app
+    assert "archivePanel.load" in app
+    assert "agentPanel.startSetup" in app
+    # дизайн-система: токены и сетка матрицы
+    assert "--rail-w" in css and "--params-w" in css
+    assert ".brandcell" in css and ".mode-header" in css
+    assert ".chat-body" in css and ".params" in css
+
+
+def test_no_fake_window_chrome() -> None:
+    index = read("index.html")
+    css = read("style.css")
+    app = read("app.js")
+    for forbidden in ("titlebar", "window-controls", "-webkit-app-region", "app-region"):
+        assert forbidden not in index
+        assert forbidden not in css
+        assert forbidden not in app
+    assert "modal" not in index
+    assert ".modal" not in css
+
+
+def test_no_prototype_mock_data() -> None:
+    index = read("index.html")
+    app = read("app.js")
+    panels = read("panels.js")
+    for mock in ("Разговор 1", "role-assistant", "branchIndex", "variants"):
+        assert mock not in index
+        assert mock not in app
+        assert mock not in panels
+    # настройки нового разговора — форма в ленте, а не модал
+    assert "setup-panel" in panels
+    assert "renderSetup" in panels
+    assert "createSessionFromForm" in panels
+
+
 def test_panel_contract_and_readonly() -> None:
     panels = read("panels.js")
     assert "export class Panel" in panels
@@ -158,14 +215,23 @@ def test_chat_first_shell_and_click_guard() -> None:
     index = read("index.html")
     app = read("app.js")
     panels = read("panels.js")
-    assert 'data-view="chat"' in index
-    assert 'data-view="archive"' in index
-    assert "switchView" in app
-    assert 'entity.kind !== "session"' in app
-    assert "chatView.hidden" in app
+    # чат — режим по умолчанию; архив отдельный режим
+    assert 'data-mode="agent" class="active"' in index
+    assert 'id="chat-screen" class="screen chat-screen"' in index
+    assert 'id="archive-screen" class="screen archive-screen"' in index
+    assert "setMode" in app
+    assert 'mode === "agent"' in app
+    # из архива чат открывает только session
+    assert "isSessionKind" in app
+    assert "onOpenSession" in app
+    assert "isSessionKind" in panels
+    assert 'value.endsWith(".session")' in panels
     assert "this.selecting" in panels
     assert "problem?.status === 429" in panels
     assert "Слишком много запросов" in panels
+    # настройки не режим и не модал
+    assert "settings-screen" in app
+    assert "settings-link" in app
 
 
 def test_js_sse_tests() -> None:
@@ -180,3 +246,51 @@ def test_js_sse_tests() -> None:
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_stage_a_shell_wiring() -> None:
+    panels = read("panels.js")
+    app = read("app.js")
+    assert "export class SettingsPanel extends Panel" in panels
+    # чат: параметры справа, диапазон и composer
+    for marker in (
+        'id="agent-params"',
+        'id="params-btn"',
+        'id="range-btn"',
+        'id="context-pill"',
+        'id="agent-messages"',
+        'id="session-params"',
+        'id="agent-agents"',
+    ):
+        assert marker in panels
+    # форма нового разговора в ленте: реальные поля + честные placeholder-поля
+    for marker in (
+        "new-session-create",
+        "agent-cwd",
+        "new-project",
+        "new-context",
+        "cancel-setup",
+        "setup-role-hints",
+        "disabled",
+    ):
+        assert marker in panels
+    assert "startSetup" in panels
+    assert "cancelSetup" in panels
+    assert "setupDraft" in panels
+    assert "drafts" in panels
+    # рейл сессий, без технических id в заголовке
+    assert "renderSessions" in panels
+    assert "sessionLabel" in panels
+    assert "sessionMeta" in panels
+    # параметры per chat и настройки вне режимов
+    assert "renderParams" in panels
+    assert "loadSessionDetail" in panels
+    assert "getAgentSession" in panels
+    assert "settingsPanel.setCapabilities" in app
+    assert "onRolesChanged" in app and "onRolesChanged" in panels
+    # архивные сущности: рейл-фильтры + карточки + инспектор
+    assert "archive-filters" in panels
+    assert "archive-detail" in panels
+    assert "archive-card" in panels
+    assert "applyFilters" in panels
+    assert "replaceState" in panels

@@ -3,25 +3,86 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Hellen — архив</title>
+  <meta name="color-scheme" content="dark">
+  <title>Hellen</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">Hellen <span>agent</span></div>
-    <nav class="view-nav" aria-label="Разделы">
-      <button type="button" data-view="chat" class="active">Чат</button>
-      <button type="button" data-view="archive">Архив</button>
-    </nav>
-    <div id="status" class="status" role="status">подключаюсь к Агоре…</div>
-  </header>
+  <div class="app">
+    <div class="brandcell">
+      <div class="logo-small" aria-hidden="true">H</div>
+      <span class="brand-name">Hellen</span>
+    </div>
 
-  <main class="layout">
-    <section id="agent-panel" class="panel agent" aria-label="Чат"></section>
-    <section id="archive-panel" class="panel archive" aria-label="Архив" hidden></section>
-  </main>
+    <header class="mode-header" aria-label="Режимы">
+      <nav class="mode-tabs" role="tablist" aria-label="Режимы продукта">
+        <button type="button" role="tab" data-mode="agent" class="active" aria-selected="true">Агенты</button>
+        <button type="button" role="tab" data-mode="archive" aria-selected="false">Архив</button>
+        <button type="button" role="tab" data-mode="editor" aria-selected="false">Редактор</button>
+      </nav>
+      <div class="mode-side">
+        <span id="status" class="status" role="status" aria-live="polite" title="состояние runtime">подключаюсь к runtime…</span>
+        <button type="button" id="settings-link" class="ghost small" aria-pressed="false">Настройки</button>
+      </div>
+    </header>
 
-  <div id="toast" class="toast" hidden></div>
+    <aside class="rail" aria-label="Навигация режима">
+      <div id="rail-agent" class="rail-section">
+        <button id="new-chat" class="new-chat" type="button">＋ Новый разговор</button>
+        <div class="rail-label">Разговоры</div>
+        <div id="agent-sessions" class="chat-list" aria-live="polite"></div>
+      </div>
+      <div id="rail-archive" class="rail-section" hidden></div>
+      <div id="rail-editor" class="rail-section" hidden>
+        <div class="rail-label">Workspace</div>
+        <div class="rail-note">Файлы появятся после выбора рабочей директории.</div>
+        <div class="rail-label">Заметки</div>
+        <div class="rail-note">Заметки коллекций — следующий этап.</div>
+      </div>
+      <div class="rail-footer">
+        <span class="rail-hint">Один composer · только в разговоре</span>
+      </div>
+    </aside>
+
+    <main class="main">
+      <section id="chat-screen" class="screen chat-screen" aria-label="Чат">
+        <section id="agent-panel" class="agent-panel" aria-label="Агент"></section>
+      </section>
+
+      <section id="archive-screen" class="screen archive-screen" aria-label="Архив" hidden>
+        <section id="archive-panel" class="archive-panel" aria-label="Архив"></section>
+      </section>
+
+      <section id="editor-screen" class="screen editor-screen" aria-label="Редактор" hidden>
+        <div class="placeholder-card">
+          <div class="placeholder-head">
+            <h2>Редактор</h2>
+            <span class="chip">следующий этап</span>
+          </div>
+          <p class="muted">
+            Файлы workspace и заметки коллекций. Режим уже занимает своё место
+            в оболочке — содержимое появится позже.
+          </p>
+          <div class="placeholder-tabs">
+            <span class="chip active">Workspace file</span>
+            <span class="chip">Collection note</span>
+          </div>
+          <div class="placeholder-body" aria-hidden="true">
+            <div class="placeholder-line"></div>
+            <div class="placeholder-line short"></div>
+            <div class="placeholder-line"></div>
+          </div>
+          <p class="hint">Пока это заглушка: редактор не подключён к файлам.</p>
+        </div>
+      </section>
+
+      <section id="settings-screen" class="screen settings-screen" aria-label="Настройки" hidden>
+        <div id="settings-panel" class="settings-panel"></div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   <script type="module" src="/static/app.js"></script>
 </body>
 </html>

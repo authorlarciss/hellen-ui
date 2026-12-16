@@ -1,21 +1,60 @@
 import { getCapabilities, subscribeRuntimeEvents } from "./api.js";
-import { AgentPanel, ArchivePanel } from "./panels.js";
+import { AgentPanel, ArchivePanel, SettingsPanel, isSessionKind } from "./panels.js";
 
-const status = document.querySelector("#status");
-const toast = document.querySelector("#toast");
+const statusEl = document.querySelector("#status");
+const toastEl = document.querySelector("#toast");
 let toastTimer = null;
 
-function setStatus(text) {
-  if (status) status.textContent = text;
+const MODES = ["agent", "archive", "editor", "settings"];
+const SCREENS = {
+  agent: "chat-screen",
+  archive: "archive-screen",
+  editor: "editor-screen",
+  settings: "settings-screen",
+};
+const RAILS = {
+  agent: "rail-agent",
+  archive: "rail-archive",
+  editor: "rail-editor",
+};
+
+const state = { mode: "agent" };
+
+let baseStatus = { text: "подключаюсь к runtime…", tone: "idle" };
+let statusTimer = null;
+
+function paintStatus(text, tone) {
+  if (!statusEl) return;
+  statusEl.textContent = text;
+  statusEl.title = text;
+  statusEl.dataset.tone = tone;
 }
 
-function showToast(message) {
-  if (!toast) return;
-  toast.textContent = message;
-  toast.hidden = false;
+/* Базовый статус — возможности runtime; временные сообщения панелей не затирают его навсегда. */
+function setStatus(text, tone = "idle") {
+  if (statusTimer) window.clearTimeout(statusTimer);
+  statusTimer = null;
+  baseStatus = { text, tone };
+  paintStatus(text, tone);
+}
+
+function setTransientStatus(text) {
+  paintStatus(text, "idle");
+  if (statusTimer) window.clearTimeout(statusTimer);
+  statusTimer = window.setTimeout(() => {
+    statusTimer = null;
+    paintStatus(baseStatus.text, baseStatus.tone);
+  }, 6000);
+}
+
+function showToast(message, tone = "bad") {
+  if (!toastEl) return;
+  toastEl.textContent = message;
+  toastEl.dataset.tone = tone;
+  toastEl.hidden = false;
   if (toastTimer) window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => {
-    toast.hidden = true;
+    toastEl.hidden = true;
   }, 6000);
 }
 
@@ -25,58 +64,93 @@ window.addEventListener("unhandledrejection", (event) => {
 
 const agentPanel = new AgentPanel();
 const archivePanel = new ArchivePanel();
+const settingsPanel = new SettingsPanel();
 
-const chatView = document.querySelector("#agent-panel");
-const archiveView = document.querySelector("#archive-panel");
-const viewButtons = Array.from(document.querySelectorAll("[data-view]"));
-
-function switchView(name) {
-  const archive = name === "archive";
-  chatView.hidden = archive;
-  archiveView.hidden = !archive;
-  for (const button of viewButtons) {
-    button.classList.toggle("active", button.dataset.view === name);
+/* Переключение режимов: одна оболочка, три режима + настройки вне режимов. */
+function setMode(mode) {
+  if (!MODES.includes(mode)) return;
+  state.mode = mode;
+  for (const name of MODES) {
+    const screen = document.getElementById(SCREENS[name]);
+    if (screen) screen.hidden = name !== mode;
   }
-  if (archive) void archivePanel.load();
-  else agentPanel.focusComposer();
+  for (const [name, id] of Object.entries(RAILS)) {
+    const rail = document.getElementById(id);
+    if (rail) rail.hidden = name !== mode;
+  }
+  for (const button of document.querySelectorAll("[data-mode]")) {
+    const active = button.dataset.mode === mode;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-selected", String(active));
+  }
+  const settingsButton = document.querySelector("#settings-link");
+  if (settingsButton) {
+    const active = mode === "settings";
+    settingsButton.classList.toggle("active", active);
+    settingsButton.setAttribute("aria-pressed", String(active));
+  }
+  if (mode === "agent") {
+    agentPanel.onShow();
+  } else if (mode === "archive") {
+    void archivePanel.load();
+  }
 }
 
 const context = {
-  status: setStatus,
-  onSelect: (entity) => {
-    if (entity.kind !== "session") return;
-    switchView("chat");
+  status: (text) => setTransientStatus(text),
+  toast: (message) => showToast(message),
+  onError: (message) => showToast(message),
+  rail: {
+    agent: document.querySelector("#rail-agent"),
+    archive: document.querySelector("#rail-archive"),
+    editor: document.querySelector("#rail-editor"),
+  },
+  onOpenSession: (entity) => {
+    if (!isSessionKind(entity?.kind)) return;
+    setMode("agent");
     agentPanel.setSession(entity);
   },
-  onError: showToast,
+  onRolesChanged: () => {
+    void agentPanel.refreshRoles();
+  },
 };
 
-for (const button of viewButtons) {
-  button.addEventListener("click", () => switchView(button.dataset.view));
+document.querySelector("#new-chat").addEventListener("click", () => {
+  setMode("agent");
+  agentPanel.startSetup();
+});
+
+document.querySelector("#settings-link").addEventListener("click", () => {
+  setMode(state.mode === "settings" ? "agent" : "settings");
+});
+
+for (const button of document.querySelectorAll("[data-mode]")) {
+  button.addEventListener("click", () => setMode(button.dataset.mode));
 }
 
-await archivePanel.mount(archiveView, context);
-await agentPanel.mount(chatView, context);
+await archivePanel.mount(document.querySelector("#archive-panel"), context);
+await agentPanel.mount(document.querySelector("#agent-panel"), context);
+await settingsPanel.mount(document.querySelector("#settings-panel"), context);
 
-switchView("chat");
+setMode("agent");
 
 getCapabilities()
   .then((payload) => {
-    const capabilities = payload.capabilities ?? [];
-    const models = (payload.models ?? []).length;
-    const tools = (payload.tools ?? []).length;
+    const capabilities = payload?.capabilities ?? [];
+    const models = (payload?.models ?? []).length;
+    const tools = (payload?.tools ?? []).length;
     setStatus(
       `runtime: ${capabilities.length} возможностей · моделей ${models} · инструментов ${tools}`,
+      "ok",
     );
+    settingsPanel.setCapabilities(payload);
   })
   .catch((problem) => {
-    setStatus(`runtime недоступен: ${problem.message ?? problem}`);
+    setStatus(`runtime недоступен: ${problem?.message ?? problem}`, "bad");
   });
 
 subscribeRuntimeEvents((event) => {
-  if (event.type === "approval.created") {
-    switchView("chat");
-  }
+  if (event.type === "approval.created") setMode("agent");
   agentPanel.handleRuntimeEvent(event);
   archivePanel.handleRuntimeEvent(event);
 });

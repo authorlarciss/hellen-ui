@@ -18,7 +18,16 @@ import {
   uploadBlob,
   updateRole,
 } from "../../hellen_ui/static/api.js";
-import { extractImageRefs } from "../../hellen_ui/static/panels.js";
+import {
+  contextModeLabel,
+  entityKindLabel,
+  extractImageRefs,
+  formatContextChars,
+  isSessionKind,
+  sessionLabel,
+  sessionMeta,
+  timeLabel,
+} from "../../hellen_ui/static/panels.js";
 
 class FakeEventSource {
   static instances = [];
@@ -388,4 +397,45 @@ test("extractImageRefs finds blob_ref/sha256/uri in object and JSON string resul
 
   assert.deepEqual(extractImageRefs({ media_type: "text/plain", sha256: sha }), []);
   assert.deepEqual(extractImageRefs({ data_base64: "aGk=" }), []);
+});
+
+test("shell helpers: session guards, labels and context formatting", () => {
+  assert.equal(isSessionKind("session"), true);
+  assert.equal(isSessionKind("hellen.agent.session"), true);
+  assert.equal(isSessionKind("turn"), false);
+  assert.equal(isSessionKind(null), false);
+
+  assert.equal(sessionLabel({ role: "role-dev" }), "role-dev");
+  assert.equal(sessionLabel({}), "разговор");
+
+  const now = Date.parse("2026-12-09T12:00:00");
+  assert.equal(timeLabel("2026-12-09T09:30:00", now), "09:30");
+  assert.equal(timeLabel("2026-12-08T18:10:00", now), "вчера");
+  assert.equal(timeLabel("not-a-date", now), "");
+  assert.equal(timeLabel("", now), "");
+
+  const meta = sessionMeta(
+    { role: "role-dev", cwd: "/work/hellen-ui", created_at: "2026-12-09T09:30:00" },
+    now,
+  );
+  assert.equal(meta, "hellen-ui · 09:30");
+  assert.equal(
+    sessionMeta({ project: "hellen-ui", cwd: "/work/other", created_at: "2026-12-09T09:30:00" }, now),
+    "hellen-ui · 09:30",
+  );
+  assert.equal(sessionMeta({}, now), "—");
+
+  assert.equal(entityKindLabel("hellen.agent.session"), "разговор");
+  assert.equal(entityKindLabel("turn"), "сообщение");
+  assert.equal(entityKindLabel("hellen.artifact"), "артефакт");
+  assert.equal(entityKindLabel("custom.kind"), "custom.kind");
+  assert.equal(entityKindLabel(""), "объект");
+
+  assert.equal(contextModeLabel("dynamic"), "динамика");
+  assert.equal(contextModeLabel("static"), "статика");
+  assert.equal(contextModeLabel("other"), "—");
+
+  assert.equal(formatContextChars(0), "0 симв.");
+  assert.match(formatContextChars(1240), /1.240 симв\./);
+  assert.match(formatContextChars(150000), /150k симв\./);
 });

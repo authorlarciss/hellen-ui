@@ -9,10 +9,11 @@ import {
   debounce,
   getAgentApproval,
   getAgentLine,
-  getModelSettings,
+  getAgentSession,
   getAgentSteps,
   getAgentTurns,
   getEntity,
+  getModelSettings,
   listAgentApprovals,
   listAgentRangeSummaries,
   listAgentRoles,
@@ -27,6 +28,8 @@ import {
 } from "./api.js";
 
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const DEFAULT_CWD = "/work";
+const DAY = 86400000;
 
 function fileToBase64(file) {
   return new Promise((resolve, reject) => {
@@ -42,15 +45,95 @@ function fileToBase64(file) {
 }
 
 const KIND_OPTIONS = [
-  ["", "все виды"],
-  ["session", "session"],
-  ["turn", "turn"],
-  ["turn_summary", "turn_summary"],
-  ["pin", "pin"],
-  ["effect", "effect"],
-  ["role", "role"],
-  ["policy", "policy"],
+  ["", "всё"],
+  ["session", "разговоры"],
+  ["turn", "сообщения"],
+  ["turn_summary", "выжимки"],
+  ["pin", "пины"],
+  ["effect", "эффекты"],
+  ["role", "роли"],
+  ["policy", "политики"],
 ];
+
+/* ── Pure helpers (экспортируются для node-тестов) ───────────────────── */
+
+export function isSessionKind(kind) {
+  const value = String(kind ?? "");
+  return value === "session" || value.endsWith(".session");
+}
+
+export function sessionLabel(session) {
+  const role = typeof session?.role === "string" ? session.role.trim() : "";
+  return role || "разговор";
+}
+
+export function formatContextChars(chars) {
+  const value = Number(chars) || 0;
+  if (value >= 100000) return `${Math.round(value / 1000)}k симв.`;
+  return `${value.toLocaleString("ru-RU")} симв.`;
+}
+
+export function timeLabel(iso, now = Date.now()) {
+  if (!iso) return "";
+  const stamp = Date.parse(iso);
+  if (Number.isNaN(stamp)) return "";
+  const date = new Date(stamp);
+  const today = new Date(now);
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+  if (stamp >= start) {
+    return date.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+  }
+  if (stamp >= start - DAY) return "вчера";
+  return date.toLocaleDateString("ru-RU", { day: "numeric", month: "short" });
+}
+
+export function sessionMeta(session, now = Date.now()) {
+  const parts = [];
+  const project = typeof session?.project === "string" ? session.project.trim() : "";
+  const cwd = typeof session?.cwd === "string" ? session.cwd.trim() : "";
+  if (project) parts.push(project);
+  else if (cwd) parts.push(cwd.split("/").filter(Boolean).pop() ?? cwd);
+  const when = timeLabel(session?.created_at, now);
+  if (when) parts.push(when);
+  return parts.join(" · ") || "—";
+}
+
+const KIND_LABELS = {
+  session: "разговор",
+  turn: "сообщение",
+  turn_summary: "выжимка",
+  artifact: "артефакт",
+  pin: "пин",
+  effect: "эффект",
+  role: "роль",
+  policy: "политика",
+};
+
+export function entityKindLabel(kind) {
+  const value = String(kind ?? "");
+  const tail = value.includes(".") ? value.split(".").pop() : value;
+  return KIND_LABELS[tail] ?? (value || "объект");
+}
+
+export function contextModeLabel(value) {
+  if (value === "dynamic") return "динамика";
+  if (value === "static") return "статика";
+  return "—";
+}
+
+function sessionStamp(session) {
+  const stamp = Date.parse(session?.created_at ?? "");
+  return Number.isNaN(stamp) ? null : stamp;
+}
+
+function compareSessions(a, b) {
+  const left = sessionStamp(a);
+  const right = sessionStamp(b);
+  if (left !== null && right !== null) return right - left;
+  if (left !== null) return -1;
+  if (right !== null) return 1;
+  return 0;
+}
 
 function facetValue(value) {
   if (value == null) return "";
@@ -84,18 +167,25 @@ function formatToolValue(value) {
   }
 }
 
+function capabilityLabel(item) {
+  if (item == null) return "";
+  if (typeof item === "string") return item;
+  if (typeof item !== "object") return String(item);
+  return String(item.name ?? item.id ?? item.kind ?? item.title ?? JSON.stringify(item));
+}
+
 export function extractImageRefs(value) {
   const found = new Map();
   const seen = new Set();
-  const add = (ref) => {
-    if (!ref?.sha256 || seenRef(ref.sha256)) return;
-    found.set(ref.sha256, ref);
-  };
   const seenSha = new Set();
   const seenRef = (sha) => {
     if (seenSha.has(sha)) return true;
     seenSha.add(sha);
     return false;
+  };
+  const add = (ref) => {
+    if (!ref?.sha256 || seenRef(ref.sha256)) return;
+    found.set(ref.sha256, ref);
   };
   const visit = (node, depth = 0) => {
     if (node === null || node === undefined || depth > 8) return;
@@ -179,12 +269,15 @@ export class Panel {
   }
 }
 
+/* ── Archive ─────────────────────────────────────────────────────────── */
+
 export class ArchivePanel extends Panel {
   constructor() {
     super({ id: "archive", title: "Архив" });
     this.state = { kind: "", text: "", limit: 50, offset: 0 };
     this.selected = null;
     this.dirty = false;
+    this.railRoot = null;
     this.scheduleReload = debounce(() => {
       if (this.root && !this.root.hidden) void this.load();
     }, 250);
@@ -192,46 +285,72 @@ export class ArchivePanel extends Panel {
 
   async mount(root, context) {
     await super.mount(root, context);
+    this.railRoot = context?.rail?.archive ?? null;
+    this.renderRail();
     this.root.innerHTML = `
-      <div class="panel-head">
-        <h2>Архив</h2>
-        <span id="archive-total" class="muted"></span>
+      <div class="archive-head">
+        <div>
+          <h2>Архив</h2>
+          <p class="muted">Память Hellen: разговоры, сообщения, артефакты. Архив только для чтения.</p>
+        </div>
+        <span id="archive-total" class="pill">всего: —</span>
       </div>
-      <form id="archive-filters" class="filters">
-        <label>Вид
-          <select id="archive-kind">
-            ${KIND_OPTIONS.map(([value, label]) => `<option value="${value}">${label}</option>`).join("")}
-          </select>
-        </label>
-        <label>Текст
-          <input id="archive-text" type="search" placeholder="поиск по text">
-        </label>
-        <label>Лимит
-          <input id="archive-limit" type="number" min="1" max="200" value="50">
-        </label>
-        <button type="submit">Найти</button>
-        <button type="button" id="archive-refresh">Обновить</button>
-      </form>
       <div id="archive-error" class="error" hidden></div>
-      <div id="archive-list" class="cards" aria-live="polite"></div>
-      <div id="archive-detail" class="detail" hidden></div>
+      <div id="archive-body" class="archive-body">
+        <div id="archive-list" class="cards" aria-live="polite"></div>
+        <aside id="archive-detail" class="inspector" aria-label="Детали объекта" hidden></aside>
+      </div>
     `;
 
     const url = new URLSearchParams(window.location.search);
     this.state.kind = url.get("kind") || "";
     this.state.text = url.get("text") || "";
     this.state.limit = Number(url.get("limit")) || 50;
-    this.root.querySelector("#archive-kind").value = this.state.kind;
-    this.root.querySelector("#archive-text").value = this.state.text;
-    this.root.querySelector("#archive-limit").value = String(this.state.limit);
+    this.syncRailValues();
+  }
 
-    this.root.querySelector("#archive-filters").addEventListener("submit", (event) => {
+  renderRail() {
+    if (!this.railRoot) return;
+    this.railRoot.innerHTML = `
+      <form id="archive-filters" class="rail-filters">
+        <label class="rail-label">Поиск
+          <input id="archive-text" type="search" placeholder="по тексту…" autocomplete="off">
+        </label>
+        <label class="rail-label">Вид
+          <select id="archive-kind">
+            ${KIND_OPTIONS.map(([value, label]) => `<option value="${value}">${label}</option>`).join("")}
+          </select>
+        </label>
+        <label class="rail-label">Лимит
+          <input id="archive-limit" type="number" min="1" max="200" value="50">
+        </label>
+        <div class="rail-actions">
+          <button type="submit" class="primary small">Найти</button>
+          <button type="button" id="archive-refresh" class="ghost small">Обновить</button>
+        </div>
+        <div class="rail-label">Коллекции</div>
+        <div class="rail-note">
+          Коллекции — следующий слой. Сейчас архив ищет по объектам Агоры.
+        </div>
+      </form>
+    `;
+    this.railRoot.querySelector("#archive-filters").addEventListener("submit", (event) => {
       event.preventDefault();
       this.applyFilters();
     });
-    this.root.querySelector("#archive-refresh").addEventListener("click", () => {
+    this.railRoot.querySelector("#archive-refresh").addEventListener("click", () => {
       void this.load();
     });
+  }
+
+  syncRailValues() {
+    if (!this.railRoot) return;
+    const kind = this.railRoot.querySelector("#archive-kind");
+    const text = this.railRoot.querySelector("#archive-text");
+    const limit = this.railRoot.querySelector("#archive-limit");
+    if (kind) kind.value = this.state.kind;
+    if (text) text.value = this.state.text;
+    if (limit) limit.value = String(this.state.limit);
   }
 
   handleRuntimeEvent(event) {
@@ -246,9 +365,10 @@ export class ArchivePanel extends Panel {
   }
 
   applyFilters() {
-    this.state.kind = this.root.querySelector("#archive-kind").value;
-    this.state.text = this.root.querySelector("#archive-text").value.trim();
-    this.state.limit = Number(this.root.querySelector("#archive-limit").value) || 50;
+    if (!this.railRoot) return;
+    this.state.kind = this.railRoot.querySelector("#archive-kind").value;
+    this.state.text = this.railRoot.querySelector("#archive-text").value.trim();
+    this.state.limit = Number(this.railRoot.querySelector("#archive-limit").value) || 50;
     this.state.offset = 0;
 
     const url = new URLSearchParams();
@@ -288,52 +408,97 @@ export class ArchivePanel extends Panel {
   }
 
   card(entity) {
-    const article = document.createElement("article");
-    article.className = "card";
-    article.tabIndex = 0;
+    const article = document.createElement("button");
+    article.type = "button";
+    article.className = "archive-card";
+    article.dataset.entityId = entity.id;
+    article.setAttribute(
+      "aria-selected",
+      String(this.selected?.id === entity.id),
+    );
 
-    const title = document.createElement("h3");
-    title.textContent = `${entity.kind} · ${entity.id}`;
+    const kind = document.createElement("span");
+    kind.className = "kind";
+    kind.textContent = entityKindLabel(entity.kind);
 
-    const meta = document.createElement("div");
-    meta.className = "meta";
-    meta.textContent = entity.address;
+    const text = facetText(entity, "text", 90);
+    const title = document.createElement("span");
+    title.className = "title";
+    title.textContent = text || entity.id;
 
-    const summary = document.createElement("div");
-    summary.className = "summary";
-    const text = facetText(entity, "text");
-    const role = facetText(entity, "role", 80);
+    const role = facetText(entity, "role", 60);
     const created = facetText(entity, "created_at", 40);
-    summary.textContent = text || role || created || "—";
+    const meta = document.createElement("span");
+    meta.className = "meta";
+    meta.textContent = [role, created].filter(Boolean).join(" · ") || entity.id;
 
-    const badges = document.createElement("div");
+    const badges = document.createElement("span");
+    badges.className = "chip-row";
     badges.append(badge(entity.readonly ? "readonly" : "writable", "badge readonly"));
 
-    article.append(title, meta, summary, badges);
+    article.append(kind, title, meta, badges);
     article.addEventListener("click", () => {
       void this.select(entity);
-    });
-    article.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        void this.select(entity);
-      }
     });
     return article;
   }
 
+  closeDetail() {
+    this.selected = null;
+    const detail = this.root?.querySelector("#archive-detail");
+    const body = this.root?.querySelector("#archive-body");
+    if (detail) {
+      detail.hidden = true;
+      detail.replaceChildren();
+    }
+    body?.classList.remove("has-inspector");
+    for (const card of this.root?.querySelectorAll(".archive-card") ?? []) {
+      card.setAttribute("aria-selected", "false");
+    }
+  }
+
   async select(entity) {
     this.selected = entity;
-    this.context?.onSelect?.(entity);
+    const body = this.root.querySelector("#archive-body");
+    for (const card of this.root.querySelectorAll(".archive-card")) {
+      card.setAttribute("aria-selected", String(card.dataset.entityId === entity.id));
+    }
     const detail = this.root.querySelector("#archive-detail");
     detail.hidden = false;
+    body?.classList.add("has-inspector");
     detail.replaceChildren();
+
+    const head = document.createElement("div");
+    head.className = "inspector-head";
     const heading = document.createElement("h3");
-    heading.textContent = `${entity.kind} · ${entity.id}`;
-    detail.append(heading);
+    heading.textContent = `${entityKindLabel(entity.kind)} · ${entity.id}`;
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "icon-btn";
+    close.textContent = "×";
+    close.title = "Закрыть детали";
+    close.setAttribute("aria-label", "Закрыть детали");
+    close.addEventListener("click", () => this.closeDetail());
+    head.append(heading, close);
+    detail.append(head);
+
+    if (isSessionKind(entity.kind)) {
+      const actions = document.createElement("div");
+      actions.className = "actions";
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "primary small";
+      open.textContent = "Открыть чат";
+      open.addEventListener("click", () => {
+        this.context?.onOpenSession?.(entity);
+      });
+      actions.append(open);
+      detail.append(actions);
+    }
 
     try {
       const full = await getEntity(entity.id);
+      if (this.selected?.id !== entity.id) return;
       const list = document.createElement("dl");
       list.append(this.row("address", full.address));
       list.append(this.row("readonly", String(full.readonly)));
@@ -361,167 +526,1887 @@ export class ArchivePanel extends Panel {
   }
 }
 
+/* ── Agent (chat) ────────────────────────────────────────────────────── */
+
 export class AgentPanel extends Panel {
   constructor() {
     super({ id: "agent", title: "Агент" });
     this.current = null;
     this.busy = false;
+    this.loading = false;
     this.pending = null;
     this.line = null;
     this.lineTurns = [];
+    this.allTurns = [];
     this.selecting = false;
     this.lastLoadError = false;
-    this.allTurns = [];
     this.selected = new Set();
+    this.summarizing = false;
     this.summaries = [];
     this.agents = new Map();
     this.roles = [];
-    this.editingRoleId = null;
-    this.modelSettings = null;
+    this.sessions = [];
+    this.sessionInfo = null;
     this.pendingAttachments = [];
     this.stepsByTurn = new Map();
     this.approvalInfo = null;
+    this.drafts = new Map();
+    this.queuedSession = null;
+    this.setup = { role: "", cwd: DEFAULT_CWD, project: "" };
+    this.setupDraft = "";
+    this.setupOpen = false;
+    this.rail = null;
+    this.threshold = 12000;
     this.scheduleSessionsReload = debounce(() => {
       if (this.root) void this.loadSessions();
     }, 250);
     this.scheduleTurnsReload = debounce(() => {
       if (this.current && !this.busy) void this.loadTurns();
     }, 250);
-    this.threshold = 12000;
+  }
+
+  /* DOM getters */
+
+  q(selector) {
+    return this.root?.querySelector(selector) ?? null;
+  }
+
+  threadEl() {
+    return this.q("#agent-messages");
+  }
+
+  sessionsEl() {
+    return this.rail?.querySelector("#agent-sessions") ?? document.querySelector("#agent-sessions");
+  }
+
+  newChatButton() {
+    return this.rail?.querySelector("#new-chat") ?? document.querySelector("#new-chat");
+  }
+
+  inputEl() {
+    return this.q("#agent-input");
   }
 
   async mount(root, context) {
     await super.mount(root, context);
-    this.root.innerHTML = `
-      <div class="panel-head">
-        <h2>Агент</h2>
-        <span class="badge runtime">runtime</span>
+    this.rail = context?.rail?.agent ?? document.querySelector("#rail-agent");
+    root.innerHTML = `
+      <div class="chat-head">
+        <div class="chat-title">
+          <h2 id="chat-title">Hellen</h2>
+          <div id="chat-subtitle" class="muted">Новый разговор или выбор из списка</div>
+        </div>
+        <div class="head-actions">
+          <span id="context-pill" class="pill" hidden>контекст</span>
+          <button id="range-btn" class="chip" type="button" aria-pressed="false" disabled
+            title="Выбрать непрерывный диапазон сообщений для сжатия">Диапазон</button>
+          <button id="params-btn" class="chip" type="button" aria-pressed="true"
+            title="Параметры разговора">Параметры</button>
+        </div>
       </div>
-      <form id="agent-create" class="filters">
-        <label>Роль
-          <select id="agent-role"></select>
-        </label>
-        <label>Каталог
-          <input id="agent-cwd" value="/work">
-        </label>
-        <button type="submit">Создать сессию</button>
-      </form>
-      <section id="role-editor" class="role-editor">
-        <div class="panel-head">
-          <h3>Роли</h3>
-          <button type="button" id="role-new">Новая роль</button>
+      <div id="agent-approval" class="approval" hidden>
+        <div class="approval-head">
+          <span class="approval-icon" aria-hidden="true">!</span>
+          <div id="agent-approval-text" class="approval-text"></div>
         </div>
-        <label>Роль
-          <select id="role-editor-select"></select>
-        </label>
-        <form id="role-form">
-          <div class="filters">
-            <label>ID <input id="role-id" required></label>
-            <label>Model <input id="role-model" required></label>
-            <label>Version <input id="role-version" value="1"></label>
-            <label>Max depth <input id="role-max-depth" type="number" min="0" value="0"></label>
-            <label class="checkbox">Interrupt <input id="role-interrupt" type="checkbox" checked></label>
-          </div>
-          <div class="filters">
-            <label>Budget turns <input id="role-budget-turns" type="number" min="1"></label>
-            <label>Budget tokens <input id="role-budget-tokens" type="number" min="1"></label>
-            <label>CWD <input id="role-cwd"></label>
-            <label>Extends <input id="role-extends"></label>
-          </div>
-          <label>Tools (через запятую) <textarea id="role-tools" rows="2"></textarea></label>
-          <label>Persona <textarea id="role-persona" rows="3"></textarea></label>
-          <div id="role-editor-error" class="error" hidden></div>
-          <button type="submit" id="role-save">Создать роль</button>
-        </form>
-      </section>
-      <section id="model-settings" class="model-settings">
-        <div class="panel-head">
-          <h3>Model settings</h3>
-          <button type="button" id="model-refresh">Обновить</button>
-        </div>
-        <div id="model-settings-status" class="meta"></div>
-        <div id="model-settings-error" class="error" hidden></div>
-        <form id="model-settings-form">
-          <div class="filters">
-            <label>URL <input id="model-url" type="url"></label>
-            <label>Model <input id="model-name"></label>
-            <label>API key <input id="model-api-key" type="password" autocomplete="off"></label>
-            <label class="checkbox">Очистить API key <input id="model-api-key-clear" type="checkbox"></label>
-          </div>
-          <div class="filters">
-            <label>Timeout <input id="model-timeout" type="number" step="any" min="0"></label>
-            <label>Context window <input id="model-context-window" type="number" min="1"></label>
-            <label>Max output <input id="model-max-output" type="number" min="1"></label>
-            <label>Tokenizer <input id="model-tokenizer"></label>
-          </div>
-          <label>Tools (через запятую; true/false — все/без) <textarea id="model-tools" rows="2"></textarea></label>
-          <div id="model-restart" class="notice" hidden>Настройки сохранены, требуется перезапуск runtime.</div>
-          <button type="submit" id="model-save">Сохранить модель</button>
-        </form>
-      </section>
-      <div id="agent-approval" class="notice" hidden>
-        <div id="agent-approval-text"></div>
         <div id="agent-approval-meta" class="meta" hidden></div>
         <div id="agent-approval-decision" class="meta" hidden></div>
-        <button type="button" id="agent-approve">Одобрить</button>
+        <div class="approval-actions">
+          <button type="button" id="agent-approve" class="primary">Одобрить</button>
+        </div>
       </div>
-      <div id="agent-sessions" class="session-list"></div>
-      <div class="panel-head"><h3>Агенты</h3><span id="agent-agents-count" class="muted"></span></div>
-      <div id="agent-agents" class="session-list"></div>
-      <div id="agent-session" class="muted">Сессия не выбрана</div>
-      <div id="agent-context" class="notice" hidden></div>
-      <div class="filters" id="agent-range-tools">
-        <label>Сжатие, %
-          <input id="agent-ratio" type="number" min="1" max="90" value="30">
-        </label>
-        <label>Порог, символов
-          <input id="agent-threshold" type="number" min="100" value="12000">
-        </label>
-        <button type="button" id="agent-summarize" disabled>Сжать выбранное</button>
-        <button type="button" id="agent-clear-selection">Сброс</button>
-        <span id="agent-selection" class="muted">диапазон не выбран</span>
+      <div class="chat-body">
+        <div id="agent-messages" class="thread" aria-live="polite"></div>
+        <aside class="params" id="agent-params" aria-label="Параметры разговора">
+          <section class="params-section">
+            <div class="params-head">
+              <h3>Разговор</h3>
+              <button type="button" id="params-refresh" class="icon-btn" title="Обновить детали">⟳</button>
+            </div>
+            <div id="session-params" class="param-rows"></div>
+          </section>
+          <section class="params-section">
+            <div class="params-head"><h3>Контекст и память</h3></div>
+            <div class="field-grid">
+              <label class="field">Порог, символов
+                <input id="agent-threshold" type="number" min="100" step="100" value="12000">
+              </label>
+              <label class="field">Сжатие, %
+                <input id="agent-ratio" type="number" min="1" max="90" value="30">
+              </label>
+            </div>
+            <div id="agent-context" class="usage"></div>
+            <div id="agent-range-tools" class="range-tools">
+              <div class="range-line">
+                <span id="agent-selection" class="muted">диапазон не выбран</span>
+              </div>
+              <div class="range-actions">
+                <button type="button" id="agent-summarize" class="primary small" disabled>Сжать выбранное</button>
+                <button type="button" id="agent-clear-selection" class="ghost small">Сброс</button>
+              </div>
+              <p class="hint left">
+                Включи «Диапазон» в шапке и отметь непрерывные сообщения — сжатие создаёт range summary.
+              </p>
+            </div>
+            <div id="agent-summaries" class="summary-list"></div>
+          </section>
+          <section class="params-section">
+            <div class="params-head">
+              <h3>Агенты</h3>
+              <span id="agent-agents-count" class="pill">0</span>
+            </div>
+            <div id="agent-agents" class="summary-list"></div>
+          </section>
+        </aside>
       </div>
-      <div id="agent-summaries" class="session-list"></div>
       <div id="agent-error" class="error" hidden></div>
-      <div id="agent-messages" class="messages" aria-live="polite"></div>
-      <div id="agent-attachments" class="attachments" hidden></div>
-      <div class="composer">
-        <textarea id="agent-input" disabled placeholder="Выберите сессию"></textarea>
-        <label class="file-pick">Изображение
-          <input id="agent-file" type="file" accept="image/*" multiple disabled>
-        </label>
-        <button id="agent-send" disabled>Отправить</button>
+      <div class="composer-wrap">
+        <div id="agent-attachments" class="attachments" hidden></div>
+        <div class="composer">
+          <label class="attach" title="Прикрепить изображение">
+            <input id="agent-file" type="file" accept="image/*" multiple disabled>
+            <span aria-hidden="true">＋</span>
+            <span class="sr-only">Прикрепить изображение</span>
+          </label>
+          <textarea id="agent-input" rows="1" disabled placeholder="Выбери разговор"></textarea>
+          <button id="agent-send" class="send" type="button" disabled aria-label="Отправить">→</button>
+        </div>
       </div>
     `;
-    this.root.querySelector("#agent-create").addEventListener("submit", (event) => {
-      event.preventDefault();
-      void this.createSession();
-    });
-    this.root.querySelector("#agent-approve").addEventListener("click", () => {
+
+    this.q("#agent-approve").addEventListener("click", () => {
       void this.approveAndCreate();
     });
-    this.root.querySelector("#agent-summarize").addEventListener("click", () => {
+    this.q("#agent-summarize").addEventListener("click", () => {
       void this.summarizeSelection();
     });
-    this.root.querySelector("#agent-clear-selection").addEventListener("click", () => {
+    this.q("#agent-clear-selection").addEventListener("click", () => {
       this.clearSelection();
     });
-    this.root.querySelector("#agent-threshold").addEventListener("input", () => {
-      this.threshold = Number(this.root.querySelector("#agent-threshold").value) || 12000;
+    this.q("#agent-threshold").addEventListener("input", () => {
+      this.threshold = Number(this.q("#agent-threshold").value) || 12000;
       this.updateContext();
     });
-    this.root.querySelector("#agent-send").addEventListener("click", () => {
+    this.q("#agent-send").addEventListener("click", () => {
       void this.send();
     });
-    this.root.querySelector("#agent-file").addEventListener("change", (event) => {
+    this.q("#agent-file").addEventListener("change", (event) => {
       void this.uploadSelectedFiles(event.target.files);
     });
-    this.root.querySelector("#agent-input").addEventListener("keydown", (event) => {
+    this.q("#agent-input").addEventListener("input", () => {
+      this.saveDraft();
+      this.resizeInput();
+    });
+    this.q("#agent-input").addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey) {
         event.preventDefault();
         void this.send();
       }
     });
+    this.q("#range-btn").addEventListener("click", () => {
+      this.setSummarizing(!this.summarizing);
+    });
+    this.q("#params-btn").addEventListener("click", () => {
+      this.toggleParams();
+    });
+    this.q("#params-refresh").addEventListener("click", () => {
+      void this.refreshParams();
+    });
+    this.syncParamsToggle();
+
+    this.renderParams();
+    this.renderHead();
+    this.loading = true;
+    this.renderThreadContent();
+    this.renderAttachments();
+    await this.loadRoleOptions();
+    await this.loadSessions();
+    await this.loadAgents();
+  }
+
+  /* Composer / params visibility */
+
+  syncParamsToggle() {
+    const screen = document.querySelector("#chat-screen");
+    const button = this.q("#params-btn");
+    if (!screen || !button) return;
+    if (!screen.dataset.paramsInit) {
+      screen.dataset.paramsInit = "1";
+      const narrow =
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(max-width: 1120px)").matches;
+      screen.classList.toggle("params-closed", narrow);
+    }
+    const hidden = screen.classList.contains("params-closed");
+    button.setAttribute("aria-pressed", String(!hidden));
+  }
+
+  toggleParams() {
+    const screen = document.querySelector("#chat-screen");
+    if (!screen) return;
+    screen.classList.toggle("params-closed");
+    this.syncParamsToggle();
+  }
+
+  composerPlaceholder() {
+    if (this.setupOpen) return "Первое сообщение — создаст разговор и отправит";
+    if (this.current) return "Сообщение агенту";
+    return "Выбери разговор";
+  }
+
+  setComposer(enabled, placeholder = null) {
+    const input = this.inputEl();
+    const send = this.q("#agent-send");
+    const file = this.q("#agent-file");
+    const attach = this.q(".attach");
+    if (input) {
+      input.disabled = !enabled;
+      input.placeholder = placeholder ?? this.composerPlaceholder();
+    }
+    if (send) send.disabled = !enabled;
+    if (file) file.disabled = !enabled;
+    attach?.classList.toggle("disabled", !enabled);
+    this.syncActivity();
+  }
+
+  setInputValue(value) {
+    const input = this.inputEl();
+    if (!input) return;
+    input.value = value ?? "";
+    this.resizeInput();
+  }
+
+  resizeInput() {
+    const input = this.inputEl();
+    if (!input || typeof input.scrollHeight !== "number") return;
+    input.style.height = "auto";
+    input.style.height = `${Math.min(input.scrollHeight, 200)}px`;
+  }
+
+  /* Drafts */
+
+  saveDraft() {
+    const input = this.inputEl();
+    if (!input) return;
+    if (this.setupOpen) {
+      this.setupDraft = input.value;
+      return;
+    }
+    if (this.current && !this.busy) {
+      this.drafts.set(this.current, input.value);
+    }
+  }
+
+  /* Errors / toast */
+
+  flushQueuedSession() {
+    const queued = this.queuedSession;
+    this.queuedSession = null;
+    if (queued && queued !== this.current) {
+      void this.selectSession(queued);
+      return true;
+    }
+    return false;
+  }
+
+  syncActivity() {
+    if (!this.root) return;
+    const activity = this.busy ? "busy" : this.loading ? "loading" : "idle";
+    this.root.dataset.activity = activity;
+  }
+
+  showError(message) {
+    const error = this.q("#agent-error");
+    if (!error) return;
+    error.hidden = message === "";
+    error.textContent = message;
+  }
+
+  errorText(prefix, problem) {
+    if (problem?.status === 429) {
+      return "Слишком много запросов. Подожди пару секунд.";
+    }
+    return `${prefix}: ${problem?.message ?? problem}`;
+  }
+
+  /* Shown when mode switches back to agent */
+
+  onShow() {
+    this.syncParamsToggle();
+    this.focusComposer();
+  }
+
+  focusComposer() {
+    const input = this.inputEl();
+    if (input && !input.disabled) input.focus();
+  }
+
+  /* Roles (для формы нового разговора) */
+
+  roleFor(session) {
+    const id = session?.role;
+    return this.roles.find((role) => role.id === id) ?? null;
+  }
+
+  async loadRoleOptions() {
+    try {
+      const payload = await listAgentRoles();
+      this.roles = payload.roles ?? [];
+    } catch (problem) {
+      this.roles = [];
+      this.context?.status?.(`Роли недоступны: ${problem.message ?? problem}`);
+    }
+    this.renderSetupRoleOptions();
+    this.renderParams();
+  }
+
+  async refreshRoles() {
+    await this.loadRoleOptions();
+  }
+
+  renderSetupRoleOptions() {
+    const select = this.q("#agent-role");
+    if (!select) return;
+    const previous = this.setup.role || select.value;
+    select.replaceChildren();
+    if (this.roles.length === 0) {
+      const option = document.createElement("option");
+      option.value = "";
+      option.textContent = "нет ролей — создай в настройках";
+      select.append(option);
+      select.disabled = true;
+      this.setup.role = "";
+    } else {
+      select.disabled = false;
+      for (const role of this.roles) {
+        const option = document.createElement("option");
+        option.value = role.id;
+        option.textContent = role.model ? `${role.id} · ${role.model}` : role.id;
+        select.append(option);
+      }
+      const known = this.roles.some((role) => role.id === previous);
+      select.value = known ? previous : this.roles[0].id;
+      this.setup.role = select.value;
+    }
+    this.renderSetupHints();
+  }
+
+  renderSetupHints() {
+    const box = this.q("#setup-role-hints");
+    if (!box) return;
+    box.replaceChildren();
+    const chips = [];
+    if (!this.setupOpen) return;
+    const role = this.roles.find((item) => item.id === this.setup.role) ?? null;
+    if (!role) {
+      chips.push("роль не выбрана");
+    } else {
+      chips.push(`модель: ${role.model ?? "—"}`);
+      chips.push(`глубина субагентов: ${role.max_depth ?? 0}`);
+      const tools = Array.isArray(role.tools) ? role.tools : [];
+      chips.push(tools.length ? `инструменты: ${tools.join(", ")}` : "инструменты: нет");
+      chips.push(`контекст: ${contextModeLabel("dynamic")} · задаёт runtime`);
+    }
+    for (const text of chips) {
+      const chip = document.createElement("span");
+      chip.className = "chip";
+      chip.textContent = text;
+      box.append(chip);
+    }
+  }
+
+  /* Sessions */
+
+  renderSessions(offline = false) {
+    const list = this.sessionsEl();
+    if (!list) return;
+    list.replaceChildren();
+    if (this.sessions.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "chat-empty";
+      empty.textContent = offline
+        ? "runtime недоступен: список разговоров не загружен."
+        : "Разговоров пока нет. Начни новый — он появится здесь.";
+      list.append(empty);
+      return;
+    }
+    for (const session of [...this.sessions].sort(compareSessions)) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "chat-item";
+      button.dataset.sessionId = session.id;
+      button.classList.toggle("active", session.id === this.current && !this.setupOpen);
+      button.setAttribute(
+        "aria-current",
+        session.id === this.current && !this.setupOpen ? "true" : "false",
+      );
+      const title = document.createElement("strong");
+      title.textContent = sessionLabel(session);
+      const meta = document.createElement("span");
+      meta.textContent = sessionMeta(session);
+      button.append(title, meta);
+      button.title = `${session.role ?? "разговор"} · ${session.id}`;
+      button.addEventListener("click", () => {
+        void this.selectSession(session);
+      });
+      list.append(button);
+    }
+  }
+
+  async loadSessions() {
+    try {
+      const payload = await listAgentSessions();
+      this.sessions = payload.sessions ?? [];
+      this.loading = false;
+      this.renderSessions();
+      if (this.current) {
+        const updated = this.sessions.find((item) => item.id === this.current);
+        if (updated) {
+          this.sessionInfo = { ...updated, ...(this.sessionInfo ?? {}), id: this.current };
+          this.renderHead();
+          this.renderParams();
+        }
+      }
+    } catch (problem) {
+      this.loading = false;
+      this.showError(this.errorText("Рантайм недоступен", problem));
+      this.renderSessions(true);
+      if (!this.current && !this.setupOpen) this.renderThreadContent();
+      return;
+    }
+    if (!this.current && !this.setupOpen) {
+      if (this.sessions.length > 0) await this.selectSession(this.sessions[0]);
+      else this.renderThreadContent();
+    }
+  }
+
+  session() {
+    return this.sessionInfo;
+  }
+
+  async refreshParams() {
+    if (!this.current) return;
+    await this.loadSessions();
+    await this.loadSessionDetail(this.current);
+  }
+
+  async loadSessionDetail(id) {
+    try {
+      const detail = await getAgentSession(id);
+      if (!detail || typeof detail !== "object" || this.current !== id) return;
+      this.sessionInfo = { ...(this.sessionInfo ?? {}), ...detail, id };
+      const index = this.sessions.findIndex((item) => item.id === id);
+      if (index >= 0) this.sessions[index] = { ...this.sessions[index], ...detail, id };
+      this.renderHead();
+      this.renderParams();
+    } catch {
+      // список сессий уже дал базовые поля; детали — необязательны
+    }
+  }
+
+  async selectSession(value) {
+    const id = typeof value === "string" ? value : value?.id;
+    if (!id) return;
+    if (typeof value === "object" && value.kind && !isSessionKind(value.kind)) return;
+    if (this.busy || this.selecting) {
+      this.queuedSession = id;
+      return;
+    }
+    if (this.current === id && !this.lastLoadError && !this.setupOpen) return;
+    this.selecting = true;
+    this.saveDraft();
+    this.setupOpen = false;
+    this.markNewChatButton(false);
+    this.current = id;
+    this.sessionInfo =
+      this.sessions.find((item) => item.id === id) ??
+      (typeof value === "object" ? { ...value, id } : { id });
+    this.lastLoadError = false;
+    this.loading = true;
+    this.lineTurns = [];
+    this.allTurns = [];
+    this.stepsByTurn = new Map();
+    this.selected.clear();
+    this.summarizing = false;
+    this.syncRangeButton();
+    this.showError("");
+    this.renderSessions();
+    this.renderHead();
+    this.renderParams();
+    this.renderThreadContent();
+    this.setComposer(true);
+    this.setInputValue(this.drafts.get(id) ?? "");
+    try {
+      await this.loadTurns();
+    } finally {
+      this.loading = false;
+      this.selecting = false;
+      this.syncActivity();
+    }
+    void this.loadSessionDetail(id);
+    this.flushQueuedSession();
+  }
+
+  /* Chat head / params */
+
+  renderHead() {
+    const title = this.q("#chat-title");
+    const subtitle = this.q("#chat-subtitle");
+    const pill = this.q("#context-pill");
+    if (!title || !subtitle) return;
+    if (this.setupOpen) {
+      title.textContent = "Новый разговор";
+      subtitle.textContent = "Параметры старта · роль и каталог уйдут в runtime";
+      if (pill) pill.hidden = true;
+      this.syncRangeButton();
+      return;
+    }
+    const session = this.session();
+    if (session) {
+      title.textContent = sessionLabel(session);
+      subtitle.textContent = [
+        session.role ?? "",
+        session.cwd ?? "",
+        timeLabel(session.created_at),
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      if (pill) pill.hidden = false;
+    } else {
+      title.textContent = "Hellen";
+      subtitle.textContent = "Новый разговор или выбор из списка";
+      if (pill) pill.hidden = true;
+    }
+    this.syncRangeButton();
+  }
+
+  syncRangeButton() {
+    const button = this.q("#range-btn");
+    if (!button) return;
+    button.disabled = !this.current || this.setupOpen || this.busy;
+    button.setAttribute("aria-pressed", String(this.summarizing));
+  }
+
+  paramRow(name, value, mono = false) {
+    const row = document.createElement("div");
+    row.className = "param-row";
+    const dt = document.createElement("dt");
+    dt.textContent = name;
+    const dd = document.createElement("dd");
+    if (mono) {
+      const code = document.createElement("code");
+      code.textContent = value;
+      dd.append(code);
+    } else {
+      dd.textContent = value;
+    }
+    row.append(dt, dd);
+    return row;
+  }
+
+  renderParams() {
+    const box = this.q("#session-params");
+    if (!box) return;
+    this.q("#agent-params")?.classList.toggle("is-setup", this.setupOpen);
+    box.replaceChildren();
+    if (this.setupOpen) {
+      const note = document.createElement("p");
+      note.className = "muted";
+      note.textContent = "Разговор ещё не создан: заполни роль и каталог в форме.";
+      box.append(note);
+      return;
+    }
+    const session = this.session();
+    if (!session?.id) {
+      const note = document.createElement("p");
+      note.className = "muted";
+      note.textContent = "Разговор не выбран.";
+      box.append(note);
+      return;
+    }
+    const role = this.roleFor(session);
+    const tools = Array.isArray(role?.tools) ? role.tools : [];
+    const dl = document.createElement("dl");
+    dl.className = "param-rows";
+    dl.append(
+      this.paramRow("Роль", session.role || "—"),
+      this.paramRow("Модель", role?.model || "—"),
+      this.paramRow(
+        "Глубина субагентов",
+        role?.max_depth !== undefined && role?.max_depth !== null ? String(role.max_depth) : "—",
+      ),
+      this.paramRow("Инструменты", tools.length ? tools.join(", ") : "—"),
+      this.paramRow("Каталог", session.cwd || "—"),
+      this.paramRow("Проект", session.project || "—"),
+      this.paramRow("Контекст", contextModeLabel(session.context_mode)),
+      this.paramRow("Создан", timeLabel(session.created_at) || "—"),
+      this.paramRow("ID", session.id, true),
+    );
+    box.append(dl);
+  }
+
+  /* Thread */
+
+  markNewChatButton(active) {
+    const button = this.newChatButton();
+    if (button) button.setAttribute("aria-pressed", String(active));
+  }
+
+  emptyState({ icon, title, text, actions = [] }) {
+    const box = document.createElement("div");
+    box.className = "empty";
+    const iconNode = document.createElement("div");
+    iconNode.className = "empty-icon";
+    iconNode.textContent = icon;
+    iconNode.setAttribute("aria-hidden", "true");
+    const heading = document.createElement("h3");
+    heading.className = "empty-title";
+    heading.textContent = title;
+    const body = document.createElement("p");
+    body.className = "empty-text";
+    body.textContent = text;
+    box.append(iconNode, heading, body);
+    if (actions.length > 0) {
+      const row = document.createElement("div");
+      row.className = "empty-actions";
+      for (const action of actions) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = action.className ?? "primary small";
+        button.textContent = action.label;
+        button.addEventListener("click", action.onClick);
+        row.append(button);
+      }
+      box.append(row);
+    }
+    return box;
+  }
+
+  renderThreadContent() {
+    const thread = this.threadEl();
+    if (!thread) return;
+    this.syncActivity();
+    if (this.setupOpen) {
+      this.renderSetup();
+      return;
+    }
+    thread.replaceChildren();
+    if (this.loading) {
+      const row = document.createElement("div");
+      row.className = "typing-row";
+      row.textContent = "Загружаю историю…";
+      thread.append(row);
+      return;
+    }
+    if (!this.current) {
+      thread.append(
+        this.emptyState({
+          icon: "H",
+          title: "Начни разговор",
+          text: "Выбери разговор слева или создай новый: роль и каталог уходят в runtime.",
+          actions: [
+            {
+              label: "＋ Новый разговор",
+              className: "primary small",
+              onClick: () => this.startSetup(),
+            },
+          ],
+        }),
+      );
+      return;
+    }
+    this.lineTurns.forEach((turn, index) => thread.append(this.message(turn, index)));
+    if (this.lineTurns.length === 0 && !this.busy) {
+      thread.append(
+        this.emptyState({
+          icon: "→",
+          title: "В линии пока нет сообщений",
+          text: "Напиши первое сообщение в поле ниже — ответ появится здесь.",
+        }),
+      );
+    }
+  }
+
+  renderSetup() {
+    const thread = this.threadEl();
+    if (!thread) return;
+    thread.replaceChildren();
+    const form = document.createElement("form");
+    form.id = "agent-create";
+    form.className = "setup-panel message setup-message";
+    form.innerHTML = `
+      <div class="setup-title">
+        <div>
+          <h3>Параметры разговора</h3>
+          <p class="muted">Создают сессию в runtime. Черновик первого сообщения можно писать сразу.</p>
+        </div>
+        <span class="chip">новый</span>
+      </div>
+      <label>Роль
+        <select id="agent-role"></select>
+      </label>
+      <div class="setup-grid">
+        <label>Рабочая директория
+          <input id="agent-cwd" placeholder="/абсолютный/путь" autocomplete="off">
+        </label>
+        <label>Проект
+          <input id="new-project" placeholder="необязательно" autocomplete="off">
+        </label>
+      </div>
+      <label>Тип контекста
+        <select id="new-context" disabled title="задаётся runtime">
+          <option value="dynamic">динамика — задаёт runtime</option>
+        </select>
+      </label>
+      <div class="setup-role-card">
+        <div class="setup-hints" id="setup-role-hints"></div>
+        <p class="hint left">Глубина субагентов, модель и инструменты берутся из роли.</p>
+      </div>
+      <div class="setup-actions">
+        <button type="button" id="cancel-setup" class="ghost">Отмена</button>
+        <button type="submit" id="new-session-create" class="primary">Создать разговор</button>
+      </div>
+    `;
+    thread.append(form);
+    form.querySelector("#cancel-setup").addEventListener("click", () => {
+      this.cancelSetup();
+    });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void this.createSessionFromForm();
+    });
+    form.querySelector("#agent-role").addEventListener("change", () => {
+      this.syncSetupFields();
+      this.renderSetupHints();
+    });
+    for (const selector of ["#agent-cwd", "#new-project"]) {
+      form.querySelector(selector).addEventListener("input", () => {
+        this.syncSetupFields();
+      });
+    }
+    this.fillSetupForm();
+    this.renderSetupRoleOptions();
+  }
+
+  fillSetupForm() {
+    const cwd = this.q("#agent-cwd");
+    const project = this.q("#new-project");
+    if (cwd) cwd.value = this.setup.cwd ?? DEFAULT_CWD;
+    if (project) project.value = this.setup.project ?? "";
+  }
+
+  syncSetupFields() {
+    if (!this.setupOpen) return;
+    const role = this.q("#agent-role");
+    const cwd = this.q("#agent-cwd");
+    const project = this.q("#new-project");
+    this.setup = {
+      role: role?.value ?? this.setup.role,
+      cwd: cwd?.value ?? this.setup.cwd,
+      project: project?.value ?? this.setup.project,
+    };
+  }
+
+  startSetup() {
+    if (this.busy) {
+      this.context?.toast?.("Дождись ответа агента — потом начнём новый разговор");
+      return;
+    }
+    if (this.setupOpen) {
+      this.focusComposer();
+      return;
+    }
+    this.saveDraft();
+    this.setupOpen = true;
+    this.summarizing = false;
+    this.selected.clear();
+    this.showError("");
+    this.markNewChatButton(true);
+    this.renderSessions();
+    this.renderHead();
+    this.renderThreadContent();
+    this.renderParams();
+    this.setComposer(true, "Первое сообщение — создаст разговор и отправит");
+    this.setInputValue(this.setupDraft);
+    this.focusComposer();
+  }
+
+  cancelSetup() {
+    if (!this.setupOpen) return;
+    this.setupOpen = false;
+    this.setupDraft = "";
+    this.markNewChatButton(false);
+    this.renderSessions();
+    this.renderHead();
+    this.renderParams();
+    this.renderThreadContent();
+    if (this.current) {
+      this.setComposer(true);
+      this.setInputValue(this.drafts.get(this.current) ?? "");
+    } else {
+      this.setComposer(false);
+      this.setInputValue("");
+    }
+  }
+
+  /* Message rendering */
+
+  message(turn, index = 0) {
+    const author = turn.author === "user" ? "user" : turn.author === "agent" ? "agent" : String(turn.author ?? "agent");
+    const row = document.createElement("article");
+    row.className = `message ${author}`;
+    row.dataset.turnId = turn.id;
+    if (this.summarizing && this.selected.has(turn.id)) row.classList.add("selected");
+
+    const head = document.createElement("div");
+    head.className = "message-head";
+    if (this.summarizing) {
+      const select = document.createElement("input");
+      select.type = "checkbox";
+      select.className = "range-select";
+      select.checked = this.selected.has(turn.id);
+      select.title = "Выбрать сообщение для сжатия";
+      select.setAttribute("aria-label", `Выбрать сообщение ${index + 1}`);
+      select.addEventListener("change", () => {
+        if (select.checked) this.selected.add(turn.id);
+        else this.selected.delete(turn.id);
+        row.classList.toggle("selected", select.checked);
+        this.updateSelection();
+      });
+      head.append(select);
+    }
+    const authorEl = document.createElement("span");
+    authorEl.className = "author";
+    authorEl.textContent = author === "user" ? "вы" : "агент";
+    const timeEl = document.createElement("span");
+    timeEl.className = "turn-time";
+    timeEl.textContent = turn.created_at ?? "";
+    head.append(authorEl, timeEl);
+    row.append(head);
+
+    const body = document.createElement("div");
+    body.className = "message-body";
+    const text = document.createElement("div");
+    text.className = "message-text";
+    text.textContent = turn.text ?? "";
+    body.append(text);
+    row.append(body);
+
+    const attachments = this.attachmentsElement(turn.attachments);
+    if (attachments) row.append(attachments);
+
+    const steps = this.stepsByTurn.get(turn.id) ?? [];
+    if (steps.length > 0) row.append(this.toolStepsElement(steps));
+
+    const siblings = this.allTurns.filter(
+      (item) => item.parent_id === turn.parent_id && item.author === turn.author,
+    );
+    if (siblings.length > 1) {
+      const branches = document.createElement("div");
+      branches.className = "branch-row";
+      const label = document.createElement("span");
+      label.className = "branch-label";
+      label.textContent = "ветка";
+      branches.append(label);
+      siblings.forEach((sibling, position) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        const current = sibling.id === turn.id;
+        button.className = `branch-btn${current ? " current" : ""}`;
+        button.textContent = String(position + 1);
+        button.title = sibling.text?.slice(0, 120) ?? "";
+        button.setAttribute("aria-label", `Ветка ${position + 1}`);
+        if (current) button.setAttribute("aria-current", "true");
+        button.addEventListener("click", () => {
+          if (sibling.id === turn.id) return;
+          void this.setTip(sibling.id);
+        });
+        branches.append(button);
+      });
+      row.append(branches);
+    }
+
+    if (turn.frame_id) {
+      const details = document.createElement("details");
+      details.className = "turn-meta";
+      const summary = document.createElement("summary");
+      summary.textContent = "детали";
+      const line = document.createElement("div");
+      line.className = "meta";
+      line.textContent = `frame ${turn.frame_id}`;
+      details.append(summary, line);
+      row.append(details);
+    }
+    return row;
+  }
+
+  attachmentsElement(attachments) {
+    const refs = Array.isArray(attachments) ? attachments : [];
+    if (refs.length === 0) return null;
+    const box = document.createElement("div");
+    box.className = "attachments";
+    for (const ref of refs) {
+      if (!ref?.sha256) continue;
+      const figure = document.createElement("figure");
+      figure.className = "attachment";
+      const mediaType = ref.media_type ?? "application/octet-stream";
+      if (mediaType.startsWith("image/")) {
+        const img = document.createElement("img");
+        img.src = blobUrl(ref.sha256);
+        img.alt = `attachment ${mediaType}`;
+        img.loading = "lazy";
+        img.addEventListener("error", () => figure.classList.add("failed"));
+        figure.append(img);
+      } else {
+        const link = document.createElement("a");
+        link.href = blobUrl(ref.sha256);
+        link.textContent = mediaType;
+        figure.append(link);
+      }
+      const caption = document.createElement("figcaption");
+      caption.textContent = `${mediaType} · ${ref.size ?? "?"} B · ${ref.sha256.slice(0, 12)}`;
+      figure.append(caption);
+      box.append(figure);
+    }
+    return box.childElementCount > 0 ? box : null;
+  }
+
+  attachmentRefs() {
+    return this.pendingAttachments.map((item) => ({
+      sha256: item.sha256,
+      media_type: item.media_type,
+      size: item.size,
+    }));
+  }
+
+  async uploadSelectedFiles(files) {
+    if (!this.current || !files || files.length === 0) return;
+    const input = this.q("#agent-file");
+    this.showError("");
+    for (const file of files) {
+      if (!file.type.startsWith("image/")) {
+        this.showError(`Файл ${file.name}: поддерживаются только изображения`);
+        continue;
+      }
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        this.showError(`Файл ${file.name} больше 10 МБ`);
+        continue;
+      }
+      try {
+        this.context?.status?.(`загрузка ${file.name}…`);
+        const uploaded = await uploadBlob({
+          mediaType: file.type,
+          dataBase64: await fileToBase64(file),
+        });
+        if (!this.pendingAttachments.some((item) => item.sha256 === uploaded.sha256)) {
+          this.pendingAttachments.push({
+            sha256: uploaded.sha256,
+            media_type: uploaded.media_type,
+            size: uploaded.size,
+            name: file.name,
+          });
+        }
+        this.renderAttachments();
+        this.context?.status?.(`изображение прикреплено: ${file.name}`);
+      } catch (problem) {
+        this.showError(`Загрузка ${file.name} не удалась: ${this.attachmentErrorText(problem)}`);
+      }
+    }
+    if (input) input.value = "";
+  }
+
+  attachmentErrorText(problem) {
+    if (problem?.status === 413 || problem?.code === "blob_too_large") {
+      return "файл слишком большой";
+    }
+    if (problem?.status === 403) {
+      return "нет прав на загрузку файла";
+    }
+    if (problem?.status === 400) {
+      return `некорректный файл: ${problem.message ?? problem}`;
+    }
+    return problem?.message ?? String(problem);
+  }
+
+  renderAttachments() {
+    const box = this.q("#agent-attachments");
+    if (!box) return;
+    box.replaceChildren();
+    box.hidden = this.pendingAttachments.length === 0;
+    for (const attachment of this.pendingAttachments) {
+      const item = document.createElement("figure");
+      item.className = "attachment";
+      const img = document.createElement("img");
+      img.src = blobUrl(attachment.sha256);
+      img.alt = attachment.name ?? attachment.media_type;
+      img.loading = "lazy";
+      const caption = document.createElement("figcaption");
+      caption.textContent = `${attachment.name ?? attachment.media_type} · ${attachment.size} B`;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "×";
+      remove.title = "Убрать вложение";
+      remove.setAttribute("aria-label", "Убрать вложение");
+      remove.addEventListener("click", () => {
+        this.pendingAttachments = this.pendingAttachments.filter(
+          (entry) => entry.sha256 !== attachment.sha256,
+        );
+        this.renderAttachments();
+      });
+      item.append(img, caption, remove);
+      box.append(item);
+    }
+  }
+
+  clearAttachments() {
+    this.pendingAttachments = [];
+    this.renderAttachments();
+    const input = this.q("#agent-file");
+    if (input) input.value = "";
+  }
+
+  appendImageRefs(container, refs) {
+    for (const ref of refs) {
+      const figure = document.createElement("figure");
+      figure.className = "tool-image";
+      const img = document.createElement("img");
+      img.src = blobUrl(ref.sha256);
+      img.alt = `tool image ${ref.media_type}`;
+      img.loading = "lazy";
+      img.addEventListener("error", () => figure.classList.add("failed"));
+      const caption = document.createElement("figcaption");
+      caption.textContent =
+        `${ref.media_type}${ref.size != null ? ` · ${ref.size} B` : ""} · ` +
+        `${ref.sha256.slice(0, 12)}`;
+      figure.append(img, caption);
+      container.append(figure);
+    }
+  }
+
+  imageRefsElement(refs) {
+    if (!refs || refs.length === 0) return null;
+    const box = document.createElement("div");
+    box.className = "tool-images";
+    this.appendImageRefs(box, refs);
+    return box;
+  }
+
+  toolStepsElement(steps) {
+    const box = document.createElement("details");
+    box.className = "tool-steps";
+    const summary = document.createElement("summary");
+    const names = steps.map((step) => {
+      const result = step.tool_result ?? {};
+      const call = step.tool_call ?? {};
+      return String(result.name || call.name || "?");
+    });
+    const okCount = steps.filter((step) => (step.tool_result ?? {}).ok !== false).length;
+    summary.textContent = `инструменты · ${steps.length} (${okCount} ok) — ${[...new Set(names)].join(", ")}`;
+    box.append(summary);
+    for (const step of steps) {
+      const call = step.tool_call ?? {};
+      const result = step.tool_result ?? {};
+      const ok = result.ok !== false;
+      const row = document.createElement("div");
+      row.className = "tool-step";
+      row.classList.toggle("failed", !ok);
+      const header = document.createElement("div");
+      header.className = "meta";
+      header.textContent = `tool ${result.name || call.name || "?"} · ${ok ? "ok" : "error"}`;
+      const body = document.createElement("div");
+      body.className = "message-text";
+      const value = ok ? result.output : result.error ?? result.output;
+      body.textContent = formatToolValue(value);
+      row.append(header, body);
+      const images = this.imageRefsElement(extractImageRefs(value));
+      if (images) row.append(images);
+      box.append(row);
+    }
+    return box;
+  }
+
+  /* Turns */
+
+  async loadTurns() {
+    if (!this.current) return;
+    try {
+      const [linePayload, turnsPayload, summariesPayload] = await Promise.all([
+        getAgentLine(this.current),
+        getAgentTurns(this.current),
+        listAgentRangeSummaries(this.current).catch(() => ({ summaries: [] })),
+      ]);
+      this.allTurns = turnsPayload.turns ?? [];
+      this.summaries = summariesPayload.summaries ?? [];
+      const byId = new Map(this.allTurns.map((turn) => [turn.id, turn]));
+      const lineTurns = (linePayload.turns ?? [])
+        .map((item) => (typeof item === "string" ? byId.get(item) : item))
+        .filter(Boolean);
+      this.lineTurns = lineTurns;
+      this.line = {
+        ...linePayload,
+        turns: lineTurns.map((turn) => turn.id),
+      };
+      const stepEntries = await Promise.all(
+        lineTurns
+          .filter((turn) => turn.author === "agent")
+          .map(async (turn) => {
+            try {
+              const payload = await getAgentSteps(this.current, turn.id);
+              return [turn.id, payload.steps ?? []];
+            } catch {
+              return [turn.id, []];
+            }
+          }),
+      );
+      this.stepsByTurn = new Map(stepEntries);
+      this.loading = false;
+      this.renderThreadContent();
+      this.renderSummaries();
+      this.updateContext();
+      this.updateSelection();
+      this.renderParams();
+      this.scrollThreadToEnd();
+    } catch (problem) {
+      this.lastLoadError = true;
+      this.loading = false;
+      this.renderThreadContent();
+      this.showError(this.errorText("История недоступна", problem));
+    }
+  }
+
+  scrollThreadToEnd() {
+    const thread = this.threadEl();
+    if (thread) thread.scrollTop = thread.scrollHeight;
+  }
+
+  setSummarizing(enabled, { rerender = true } = {}) {
+    if (this.busy) return;
+    this.summarizing = Boolean(enabled);
+    if (!this.summarizing) this.selected.clear();
+    this.syncRangeButton();
+    if (rerender && !this.setupOpen) this.renderThreadContent();
+    this.updateSelection();
+  }
+
+  clearSelection() {
+    this.selected.clear();
+    for (const box of this.root?.querySelectorAll(".range-select") ?? []) {
+      box.checked = false;
+    }
+    for (const row of this.root?.querySelectorAll(".message.selected") ?? []) {
+      row.classList.remove("selected");
+    }
+    this.updateSelection();
+  }
+
+  updateSelection() {
+    const count = this.selected.size;
+    const label = this.q("#agent-selection");
+    const button = this.q("#agent-summarize");
+    if (label) {
+      label.textContent = count === 0 ? "диапазон не выбран" : `выбрано: ${count}`;
+    }
+    if (button) button.disabled = count === 0 || this.busy;
+  }
+
+  updateContext() {
+    const lineTurns = this.lineTurns ?? [];
+    const chars = lineTurns.reduce(
+      (total, turn) => total + (turn.text?.length ?? 0),
+      0,
+    );
+    const over = chars >= this.threshold;
+    const box = this.q("#agent-context");
+    if (box) {
+      box.classList.toggle("warn", over);
+      box.textContent = over
+        ? `Контекст линии: ${chars.toLocaleString("ru-RU")} из ${this.threshold.toLocaleString("ru-RU")} симв. ` +
+          "Порог превышен — выбери непрерывный диапазон и сожми."
+        : `Контекст линии: ${chars.toLocaleString("ru-RU")} из ${this.threshold.toLocaleString("ru-RU")} симв.`;
+    }
+    const pill = this.q("#context-pill");
+    if (pill) {
+      pill.classList.toggle("warn", over);
+      pill.textContent = `контекст · ${formatContextChars(chars)}`;
+      pill.title = over
+        ? `текст линии: ${chars} символов, порог ${this.threshold} превышен`
+        : `текст линии: ${chars} символов`;
+    }
+  }
+
+  renderSummaries() {
+    const list = this.q("#agent-summaries");
+    if (!list) return;
+    list.replaceChildren();
+    if (this.summaries.length === 0) {
+      const note = document.createElement("p");
+      note.className = "muted";
+      note.textContent = "Выжимок пока нет.";
+      list.append(note);
+      return;
+    }
+    for (const summary of this.summaries) {
+      const card = document.createElement("article");
+      card.className = "summary-card";
+      const title = document.createElement("strong");
+      const turns = Array.isArray(summary.turns) ? summary.turns.length : 0;
+      title.textContent = `память · ${Math.round((summary.ratio ?? 0) * 100)}% · ${turns} сообщ.`;
+      const text = document.createElement("p");
+      text.textContent = summary.text ?? "";
+      card.append(title, text);
+      const meta = document.createElement("span");
+      meta.textContent = summary.orphaned ? "orphaned" : "выжимка диапазона";
+      card.append(meta);
+      list.append(card);
+    }
+  }
+
+  async summarizeSelection() {
+    if (!this.current || this.busy) return;
+    const lineIds = this.line?.turns ?? [];
+    const indices = lineIds
+      .map((turnId, index) => (this.selected.has(turnId) ? index : -1))
+      .filter((index) => index >= 0);
+    if (indices.length === 0) {
+      this.showError("Выбери диапазон в линии");
+      return;
+    }
+    const start = Math.min(...indices);
+    const end = Math.max(...indices);
+    if (indices.length !== end - start + 1) {
+      this.showError("Диапазон должен быть непрерывным");
+      return;
+    }
+    const ratio = Number(this.q("#agent-ratio").value) / 100;
+    if (!(ratio > 0 && ratio < 1)) {
+      this.showError("Сжатие должно быть от 1 до 90%");
+      return;
+    }
+    const turns = lineIds.slice(start, end + 1);
+    this.showError("");
+    this.busy = true;
+    this.setComposer(false, "Сжимаю диапазон…");
+    try {
+      await createAgentRangeSummary(this.current, turns, ratio);
+      this.summarizing = false;
+      this.selected.clear();
+      await this.loadTurns();
+    } catch (problem) {
+      this.showError(`Выжимка не создана: ${problem.message ?? problem}`);
+    } finally {
+      this.busy = false;
+      this.setComposer(true);
+      this.syncRangeButton();
+      this.updateSelection();
+      this.flushQueuedSession();
+    }
+  }
+
+  async setTip(turnId) {
+    if (!this.current) return;
+    this.showError("");
+    try {
+      await setAgentLineTip(this.current, turnId);
+      await this.loadTurns();
+    } catch (problem) {
+      this.showError(`Ветка не выбрана: ${problem.message ?? problem}`);
+    }
+  }
+
+  /* Sending */
+
+  async send() {
+    const input = this.inputEl();
+    const text = input?.value.trim() ?? "";
+    if (this.setupOpen) {
+      this.syncSetupFields();
+      if (this.pending?.approvalId) {
+        this.pending = { ...this.pending, ...this.setup, text };
+        await this.approveAndCreate();
+        return;
+      }
+      if (!text) {
+        this.showError("Напиши первое сообщение или нажми «Создать разговор»");
+        this.focusComposer();
+        return;
+      }
+      await this.createSession({ ...this.setup }, text);
+      return;
+    }
+    if (!this.current || this.busy) return;
+    if (!text) return;
+    const attachments = this.attachmentRefs();
+
+    this.busy = true;
+    this.syncRangeButton();
+    this.setComposer(false, "Агент отвечает…");
+    this.showError("");
+    const messages = this.threadEl();
+    let agentRow = null;
+    let agentText = null;
+    let typingRow = null;
+    const toolRows = new Map();
+    let toolSeq = 0;
+
+    const removeTyping = () => {
+      if (typingRow) {
+        typingRow.remove();
+        typingRow = null;
+      }
+    };
+
+    const ensureTyping = () => {
+      if (typingRow || agentRow !== null) return;
+      typingRow = document.createElement("div");
+      typingRow.className = "typing-row";
+      const label = document.createElement("span");
+      label.textContent = "агент думает";
+      const dots = document.createElement("span");
+      dots.className = "typing-dots";
+      dots.append(
+        document.createElement("i"),
+        document.createElement("i"),
+        document.createElement("i"),
+      );
+      typingRow.append(label, dots);
+      messages.append(typingRow);
+    };
+
+    const ensureAgentRow = () => {
+      removeTyping();
+      if (agentRow !== null) return;
+      agentRow = document.createElement("article");
+      agentRow.className = "message agent";
+      const head = document.createElement("div");
+      head.className = "message-head";
+      const authorEl = document.createElement("span");
+      authorEl.className = "author";
+      authorEl.textContent = "агент";
+      const timeEl = document.createElement("span");
+      timeEl.className = "turn-time";
+      timeEl.textContent = "streaming";
+      head.append(authorEl, timeEl);
+      const body = document.createElement("div");
+      body.className = "message-body";
+      agentText = document.createElement("div");
+      agentText.className = "message-text";
+      body.append(agentText);
+      agentRow.append(head, body);
+      messages.append(agentRow);
+    };
+
+    const ensureToolRow = (call = {}, result = {}) => {
+      removeTyping();
+      const id = call.id || result.call_id || `tool-${++toolSeq}`;
+      let entry = toolRows.get(id);
+      if (!entry) {
+        const row = document.createElement("article");
+        row.className = "message agent tool";
+        row.dataset.toolCallId = id;
+        const head = document.createElement("div");
+        head.className = "message-head";
+        const authorEl = document.createElement("span");
+        authorEl.className = "author";
+        authorEl.textContent = "инструмент";
+        const timeEl = document.createElement("span");
+        timeEl.className = "turn-time";
+        head.append(authorEl, timeEl);
+        const body = document.createElement("div");
+        body.className = "message-text";
+        const images = document.createElement("div");
+        images.className = "tool-images";
+        images.hidden = true;
+        row.append(head, body, images);
+        entry = { row, meta: timeEl, body, images };
+        toolRows.set(id, entry);
+        messages.append(row);
+      }
+      return entry;
+    };
+
+    try {
+      await streamAgentMessage(
+        this.current,
+        text,
+        (event) => {
+          if (event.type === "user") {
+            if (event.turn) messages.append(this.message(event.turn));
+            ensureTyping();
+          } else if (event.type === "delta") {
+            ensureAgentRow();
+            agentText.textContent += event.text;
+          } else if (event.type === "tool_call") {
+            const call = event.tool_call ?? {};
+            const entry = ensureToolRow(call);
+            entry.meta.textContent = `tool ${call.name ?? "?"} · running`;
+            entry.body.textContent = formatToolValue(call.arguments);
+            entry.images.replaceChildren();
+            entry.images.hidden = true;
+            this.context?.status?.(`tool ${call.name ?? "?"}…`);
+          } else if (event.type === "tool_result") {
+            const result = event.tool_result ?? {};
+            const call = event.tool_call ?? {};
+            const entry = ensureToolRow(call, result);
+            const name = result.name || call.name || "?";
+            const ok = result.ok !== false;
+            entry.meta.textContent = `tool ${name} · ${ok ? "ok" : "error"}`;
+            const value = ok ? result.output : result.error ?? result.output;
+            entry.body.textContent = formatToolValue(value);
+            entry.images.replaceChildren();
+            const refs = extractImageRefs(value);
+            if (refs.length > 0) {
+              this.appendImageRefs(entry.images, refs);
+              entry.images.hidden = false;
+            } else {
+              entry.images.hidden = true;
+            }
+            entry.row.classList.toggle("failed", !ok);
+            this.context?.status?.(`tool ${name}: ${ok ? "ok" : "error"}`);
+          } else if (event.type === "done") {
+            ensureAgentRow();
+            if (!agentText.textContent && event.turn?.text) {
+              agentText.textContent = event.turn.text;
+            }
+            if (agentRow !== null) {
+              if (event.frame_id) {
+                const details = document.createElement("details");
+                details.className = "turn-meta";
+                const summary = document.createElement("summary");
+                summary.textContent = "детали";
+                const frameLine = document.createElement("div");
+                frameLine.className = "meta";
+                frameLine.textContent = `frame ${event.frame_id}`;
+                details.append(summary, frameLine);
+                agentRow.append(details);
+              }
+              if (event.usage) {
+                const tokens = document.createElement("div");
+                tokens.className = "meta";
+                tokens.textContent =
+                  `tokens ${event.usage.total_tokens} ` +
+                  `(${event.usage.prompt_tokens}+${event.usage.completion_tokens})`;
+                agentRow.append(tokens);
+              }
+            }
+          } else if (event.type === "error") {
+            throw new Error(event.message || event.code || "stream error");
+          }
+          if (messages) messages.scrollTop = messages.scrollHeight;
+        },
+        { attachments },
+      );
+      this.drafts.set(this.current, "");
+      if (input) input.value = "";
+      this.resizeInput();
+      this.clearAttachments();
+      await this.loadTurns();
+    } catch (problem) {
+      this.showError(`Отправка не удалась: ${problem.message ?? problem}`);
+      await this.loadTurns();
+    } finally {
+      this.busy = false;
+      this.setComposer(Boolean(this.current) || this.setupOpen);
+      this.syncRangeButton();
+      this.updateSelection();
+      if (!this.flushQueuedSession()) this.focusComposer();
+    }
+  }
+
+  /* New conversation from the inline setup form */
+
+  async createSessionFromForm() {
+    this.syncSetupFields();
+    if (!this.setup.role) {
+      this.showError("Нужна роль: выбери существующую или создай её в настройках");
+      const select = this.q("#agent-role");
+      if (select && !select.disabled) select.focus();
+      return;
+    }
+    const cwd = (this.setup.cwd ?? "").trim();
+    if (!cwd) {
+      this.showError("Нужна рабочая директория");
+      this.q("#agent-cwd")?.focus();
+      return;
+    }
+    await this.createSession({ ...this.setup }, "");
+  }
+
+  async createSession({ role, cwd, project = "", approvalId = null }, text = "") {
+    this.showError("");
+    this.queuedSession = null;
+    this.busy = true;
+    this.setComposer(false, "Создаю разговор…");
+    let created = null;
+    let failure = null;
+    try {
+      const payload = await createAgentSession({
+        role,
+        cwd,
+        project: project ? project : null,
+        approvalId: approvalId ?? null,
+      });
+      created = payload?.session ?? payload;
+    } catch (problem) {
+      failure = problem;
+    }
+    if (failure) {
+      const approvalId =
+        failure?.approvalId ??
+        failure?.payload?.approval_id ??
+        failure?.payload?.error?.approval_id;
+      if (approvalId) {
+        this.pending = { role, cwd, project, approvalId, text };
+        this.showApproval(approvalId);
+      } else {
+        this.showError(`Сессия не создана: ${failure?.message ?? failure}`);
+      }
+      this.busy = false;
+      this.setComposer(true);
+      this.syncRangeButton();
+      return false;
+    }
+    await this.loadSessions();
+    this.setupOpen = false;
+    this.setupDraft = "";
+    this.setup = { role: "", cwd: DEFAULT_CWD, project: "" };
+    this.markNewChatButton(false);
+    this.hideApproval();
+    this.pending = null;
+    this.current = null;
+    this.busy = false;
+    if (created?.id) {
+      this.sessionInfo = this.sessions.find((item) => item.id === created.id) ?? created;
+      await this.selectSession(created);
+      if (text) {
+        this.setInputValue(text);
+        await this.send();
+        return true;
+      }
+    }
+    this.renderSessions();
+    this.renderHead();
+    this.setComposer(true);
+    this.syncRangeButton();
+    return true;
+  }
+
+  /* Approvals */
+
+  showApproval(approvalId, info = {}) {
+    const box = this.q("#agent-approval");
+    if (!box) return;
+    const previous =
+      this.approvalInfo?.approvalId === approvalId ? this.approvalInfo : {};
+    this.approvalInfo = { ...previous, ...info, approvalId };
+    if (info.sessionId && !this.approvalInfo.session_id) {
+      this.approvalInfo.session_id = info.sessionId;
+    }
+    this.renderApproval();
+    if (!this.approvalInfo.detailsLoaded && !this.hasApprovalMetadata(this.approvalInfo)) {
+      void this.loadApprovalDetails(approvalId);
+    }
+  }
+
+  hasApprovalMetadata(data) {
+    return Boolean(data?.tool_name || data?.tool_call_id || data?.input_hash);
+  }
+
+  async loadApprovalDetails(approvalId) {
+    if (!approvalId) return;
+    let detail = null;
+    try {
+      detail = await getAgentApproval(approvalId);
+    } catch {
+      try {
+        const list = await listAgentApprovals();
+        detail = (list.approvals ?? []).find((item) => item.id === approvalId) ?? null;
+      } catch (problem) {
+        this.context?.status?.(`approval metadata недоступны: ${problem.message ?? problem}`);
+      }
+    }
+    if (this.approvalInfo?.approvalId !== approvalId) return;
+    if (this.approvalInfo.detailsLoaded) return;
+    this.approvalInfo = {
+      ...this.approvalInfo,
+      ...(detail ?? {}),
+      approvalId,
+      detailsLoaded: true,
+    };
+    this.renderApproval();
+  }
+
+  renderApproval() {
+    const box = this.q("#agent-approval");
+    const info = this.approvalInfo;
+    if (!box || !info) return;
+    box.hidden = false;
+    const decided = Boolean(info.decided_by || (info.status && info.status !== "pending"));
+    const text = this.q("#agent-approval-text");
+    if (text) {
+      text.textContent = decided
+        ? `Одобрение ${info.status ?? "decided"}: ${info.approvalId}`
+        : `Требуется одобрение: ${info.approvalId}`;
+    }
+    const meta = this.q("#agent-approval-meta");
+    const metaText = approvalMetaLines(info).join(" · ");
+    if (meta) {
+      meta.textContent = metaText;
+      meta.hidden = metaText === "";
+    }
+    const decision = this.q("#agent-approval-decision");
+    const decisionText = approvalDecisionLine(info);
+    if (decision) {
+      decision.textContent = decisionText;
+      decision.hidden = decisionText === "";
+    }
+    const button = this.q("#agent-approve");
+    if (button) {
+      button.textContent =
+        this.pending?.role && this.pending?.cwd ? "Одобрить и создать" : "Одобрить";
+      button.hidden = decided;
+    }
+  }
+
+  hideApproval() {
+    const box = this.q("#agent-approval");
+    if (box) box.hidden = true;
+    this.approvalInfo = null;
+  }
+
+  async approveAndCreate() {
+    const pending = this.pending;
+    const approvalId = pending?.approvalId ?? this.approvalInfo?.approvalId;
+    if (!approvalId) return;
+    const button = this.q("#agent-approve");
+    if (button) button.disabled = true;
+    this.showError("");
+    try {
+      const approval = await approveAgentApproval(approvalId);
+      if (approval && typeof approval === "object") {
+        this.showApproval(approvalId, approval);
+      }
+      if (pending?.role && pending?.cwd) {
+        const options = {
+          role: pending.role,
+          cwd: pending.cwd,
+          project: pending.project ?? "",
+        };
+        const text = pending.text ?? "";
+        this.pending = null;
+        await this.createSession({ ...options, approvalId }, text);
+      } else if (this.current && !this.busy) {
+        await this.loadTurns();
+      }
+      this.hideApproval();
+    } catch (problem) {
+      this.showError(`Одобрение не удалось: ${problem.message ?? problem}`);
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  /* Agents */
+
+  async loadAgents() {
+    try {
+      const payload = await listAgents();
+      const agents = payload.agents ?? [];
+      this.agents = new Map(
+        agents
+          .filter((agent) => agent?.agent_id)
+          .map((agent) => [agent.agent_id, agent]),
+      );
+      this.renderAgents();
+    } catch (problem) {
+      this.context?.status?.(`Агенты недоступны: ${problem.message ?? problem}`);
+    }
+  }
+
+  updateAgent(data) {
+    const id = data?.agent_id;
+    if (!id) return;
+    const previous = this.agents.get(id) ?? { agent_id: id };
+    const next = { ...previous, ...data };
+    if (data?.result && typeof data.result === "object") {
+      next.result = data.result;
+    }
+    this.agents.set(id, next);
+    this.renderAgents();
+    const status = next.status ?? "unknown";
+    this.context?.status?.(`agent ${id}: ${status}`);
+  }
+
+  renderAgents() {
+    const box = this.q("#agent-agents");
+    if (!box) return;
+    box.replaceChildren();
+    const count = this.q("#agent-agents-count");
+    if (count) count.textContent = String(this.agents.size);
+    if (this.agents.size === 0) {
+      const note = document.createElement("p");
+      note.className = "muted";
+      note.textContent = "Агентов нет.";
+      box.append(note);
+      return;
+    }
+    for (const agent of this.agents.values()) {
+      const card = document.createElement("article");
+      card.className = "summary-card";
+      const title = document.createElement("strong");
+      title.textContent = `${agent.kind ?? agent.mode ?? "agent"} · ${agent.agent_id}`;
+      const meta = document.createElement("span");
+      meta.textContent = [
+        agent.status ?? "unknown",
+        agent.role ? `role=${agent.role}` : "",
+        agent.project ? `project=${agent.project}` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const result = document.createElement("p");
+      const text = agent.result?.text ?? agent.result?.error ?? agent.report?.text ?? "";
+      result.textContent = text || "—";
+      card.append(title, meta, result);
+      box.append(card);
+    }
+  }
+
+  /* Runtime events */
+
+  handleRuntimeEvent(event) {
+    const type = event?.type;
+    const data = event?.data ?? {};
+    if (type === "approval.created") {
+      const approvalId = data.approval_id ?? data.id;
+      if (!approvalId) return;
+      this.showApproval(approvalId, { ...data, sessionId: data.session_id });
+      if (!data.session_id && data.role && data.cwd) {
+        this.pending = { role: data.role, cwd: data.cwd, approvalId };
+      } else {
+        this.pending = null;
+      }
+      this.context?.status?.(`одобрение: ${approvalId}`);
+      return;
+    }
+    if (type === "approval.decided") {
+      const approvalId = data.id ?? data.approval_id;
+      if (approvalId) {
+        this.showApproval(approvalId, { ...data, detailsLoaded: true });
+      } else {
+        this.hideApproval();
+      }
+      this.pending = null;
+      this.context?.status?.(`одобрение ${approvalId ?? ""} решено`);
+      if (this.current && data.session_id === this.current) {
+        this.scheduleTurnsReload();
+      }
+      return;
+    }
+    if (type === "session.created") {
+      const id = data.id ?? data.session_id ?? "";
+      this.context?.status?.(`сессия создана: ${id}`);
+      this.scheduleSessionsReload();
+      return;
+    }
+    if (type === "session.message_sent") {
+      const id = data.session_id ?? "";
+      this.context?.status?.(`сообщение сохранено: ${id}`);
+      if (id && id === this.current) {
+        this.scheduleTurnsReload();
+      }
+      return;
+    }
+    if (type === "agent.created" || type === "agent.status" || type === "agent.result") {
+      this.updateAgent(data);
+    }
+  }
+
+  setSession(entity) {
+    void this.selectSession(entity);
+  }
+}
+
+/* ── Settings: модель и роли ─────────────────────────────────────────── */
+
+export class SettingsPanel extends Panel {
+  constructor() {
+    super({ id: "settings", title: "Настройки" });
+    this.roles = [];
+    this.editingRoleId = null;
+    this.modelSettings = null;
+    this.capabilities = null;
+  }
+
+  async mount(root, context) {
+    await super.mount(root, context);
+    root.innerHTML = `
+      <div class="settings-head">
+        <h2>Настройки</h2>
+        <p class="muted">Модель, роли и то, что умеет runtime. Настройки общие для всех разговоров.</p>
+      </div>
+      <section id="settings-capabilities" class="panel-card">
+        <div class="panel-head">
+          <h3>Возможности runtime</h3>
+          <span id="capabilities-count" class="pill">—</span>
+        </div>
+        <div id="capabilities-list" class="chip-row"></div>
+      </section>
+      <section id="model-settings" class="panel-card">
+        <div class="panel-head">
+          <h3>Модель</h3>
+          <button type="button" id="model-refresh" class="ghost small">Обновить</button>
+        </div>
+        <div id="model-settings-status" class="meta"></div>
+        <div id="model-settings-error" class="error" hidden></div>
+        <form id="model-settings-form">
+          <div class="field-grid">
+            <label class="field">URL <input id="model-url" type="url" autocomplete="off"></label>
+            <label class="field">Model <input id="model-name" autocomplete="off"></label>
+            <label class="field">API key <input id="model-api-key" type="password" autocomplete="off"></label>
+            <label class="checkbox"><input id="model-api-key-clear" type="checkbox"> Очистить API key</label>
+            <label class="field">Timeout <input id="model-timeout" type="number" step="any" min="0"></label>
+            <label class="field">Context window <input id="model-context-window" type="number" min="1"></label>
+            <label class="field">Max output <input id="model-max-output" type="number" min="1"></label>
+            <label class="field">Tokenizer <input id="model-tokenizer" autocomplete="off"></label>
+          </div>
+          <label class="field">Tools (через запятую; true/false — все/без)
+            <textarea id="model-tools" rows="2"></textarea>
+          </label>
+          <div id="model-restart" class="notice" hidden>Настройки сохранены, требуется перезапуск runtime.</div>
+          <div class="setup-actions">
+            <button type="submit" id="model-save" class="primary">Сохранить модель</button>
+          </div>
+        </form>
+      </section>
+      <section id="role-editor" class="panel-card">
+        <div class="panel-head">
+          <h3>Роли</h3>
+          <button type="button" id="role-new" class="ghost small">Новая роль</button>
+        </div>
+        <label class="field">Роль
+          <select id="role-editor-select"></select>
+        </label>
+        <form id="role-form">
+          <div class="field-grid">
+            <label class="field">ID <input id="role-id" required autocomplete="off"></label>
+            <label class="field">Model <input id="role-model" required autocomplete="off"></label>
+            <label class="field">Version <input id="role-version" value="1"></label>
+            <label class="field">Max depth <input id="role-max-depth" type="number" min="0" value="0"></label>
+            <label class="field">Budget turns <input id="role-budget-turns" type="number" min="1"></label>
+            <label class="field">Budget tokens <input id="role-budget-tokens" type="number" min="1"></label>
+            <label class="field">CWD <input id="role-cwd" autocomplete="off"></label>
+            <label class="field">Extends <input id="role-extends" autocomplete="off"></label>
+            <label class="checkbox"><input id="role-interrupt" type="checkbox" checked> Interrupt</label>
+          </div>
+          <label class="field">Tools (через запятую) <textarea id="role-tools" rows="2"></textarea></label>
+          <label class="field">Persona <textarea id="role-persona" rows="3"></textarea></label>
+          <div id="role-editor-error" class="error" hidden></div>
+          <div class="setup-actions">
+            <button type="submit" id="role-save" class="primary">Создать роль</button>
+          </div>
+        </form>
+      </section>
+    `;
+
     this.root.querySelector("#role-new").addEventListener("click", () => this.startNewRole());
     this.root.querySelector("#role-editor-select").addEventListener("change", (event) => {
       const id = event.target.value;
@@ -539,25 +2424,43 @@ export class AgentPanel extends Panel {
       void this.saveModelSettings();
     });
     await this.loadRoles();
-    await this.loadSessions();
-    await this.loadAgents();
     await this.loadModelSettings();
   }
 
-  async loadAgents() {
-    try {
-      const payload = await listAgents();
-      const agents = payload.agents ?? [];
-      this.agents = new Map(
-        agents
-          .filter((agent) => agent?.agent_id)
-          .map((agent) => [agent.agent_id, agent]),
-      );
-      this.renderAgents();
-    } catch (problem) {
-      this.context?.status?.(`Агенты недоступны: ${problem.message ?? problem}`);
+  setCapabilities(payload) {
+    this.capabilities = payload ?? null;
+    const caps = Array.isArray(payload?.capabilities) ? payload.capabilities : [];
+    const models = Array.isArray(payload?.models) ? payload.models : [];
+    const tools = Array.isArray(payload?.tools) ? payload.tools : [];
+    const count = this.root?.querySelector("#capabilities-count");
+    if (count) {
+      count.textContent = `${caps.length} возм. · ${models.length} моделей · ${tools.length} инструментов`;
+    }
+    const list = this.root?.querySelector("#capabilities-list");
+    if (!list) return;
+    list.replaceChildren();
+    const items = [
+      ...caps.map((item) => ({ label: capabilityLabel(item), kind: "возможность" })),
+      ...models.map((item) => ({ label: capabilityLabel(item), kind: "модель" })),
+      ...tools.map((item) => ({ label: capabilityLabel(item), kind: "инструмент" })),
+    ].filter((item) => item.label);
+    if (items.length === 0) {
+      const note = document.createElement("p");
+      note.className = "muted";
+      note.textContent = "runtime не сообщил возможности.";
+      list.append(note);
+      return;
+    }
+    for (const item of items.slice(0, 48)) {
+      const chip = document.createElement("span");
+      chip.className = "chip";
+      chip.textContent = item.label;
+      chip.title = item.kind;
+      list.append(chip);
     }
   }
+
+  /* Roles */
 
   async loadRoles() {
     try {
@@ -572,39 +2475,26 @@ export class AgentPanel extends Panel {
         this.startNewRole();
       }
     } catch (problem) {
-      this.showError(`Роли недоступны: ${problem.message ?? problem}`);
       this.showRoleError(this.roleErrorText(problem));
     }
   }
 
   renderRoleSelectors() {
-    const select = this.root.querySelector("#agent-role");
     const editor = this.root.querySelector("#role-editor-select");
-    const current = select.value;
     const currentEditor = this.editingRoleId ?? editor.value;
-    select.replaceChildren();
     editor.replaceChildren();
     if (this.roles.length === 0) {
-      for (const box of [select, editor]) {
-        const option = document.createElement("option");
-        option.value = "";
-        option.textContent = "нет ролей";
-        box.append(option);
-      }
-      select.disabled = true;
+      const option = document.createElement("option");
+      option.value = "";
+      option.textContent = "нет ролей";
+      editor.append(option);
       return;
     }
-    select.disabled = false;
     for (const role of this.roles) {
       const option = document.createElement("option");
       option.value = role.id;
       option.textContent = `${role.id} · rev=${role.rev}`;
-      select.append(option);
-      const editOption = option.cloneNode(true);
-      editor.append(editOption);
-    }
-    if (current && this.roles.some((role) => role.id === current)) {
-      select.value = current;
+      editor.append(option);
     }
     if (currentEditor && this.roles.some((role) => role.id === currentEditor)) {
       editor.value = currentEditor;
@@ -717,6 +2607,7 @@ export class AgentPanel extends Panel {
       this.editingRoleId = saved?.id ?? body.id;
       await this.loadRoles();
       this.context?.status?.(`роль ${this.editingRoleId} сохранена`);
+      this.context?.onRolesChanged?.();
     } catch (problem) {
       this.showRoleError(this.roleErrorText(problem));
     }
@@ -738,6 +2629,8 @@ export class AgentPanel extends Panel {
     error.hidden = message === "";
     error.textContent = message;
   }
+
+  /* Model settings */
 
   async loadModelSettings() {
     this.showModelError("");
@@ -869,830 +2762,5 @@ export class AgentPanel extends Panel {
     if (!error) return;
     error.hidden = message === "";
     error.textContent = message;
-  }
-
-  showApproval(approvalId, info = {}) {
-    const box = this.root?.querySelector("#agent-approval");
-    if (!box) return;
-    const previous =
-      this.approvalInfo?.approvalId === approvalId ? this.approvalInfo : {};
-    this.approvalInfo = { ...previous, ...info, approvalId };
-    if (info.sessionId && !this.approvalInfo.session_id) {
-      this.approvalInfo.session_id = info.sessionId;
-    }
-    this.renderApproval();
-    if (!this.approvalInfo.detailsLoaded && !this.hasApprovalMetadata(this.approvalInfo)) {
-      void this.loadApprovalDetails(approvalId);
-    }
-  }
-
-  hasApprovalMetadata(data) {
-    return Boolean(data?.tool_name || data?.tool_call_id || data?.input_hash);
-  }
-
-  async loadApprovalDetails(approvalId) {
-    if (!approvalId) return;
-    let detail = null;
-    try {
-      detail = await getAgentApproval(approvalId);
-    } catch {
-      try {
-        const list = await listAgentApprovals();
-        detail = (list.approvals ?? []).find((item) => item.id === approvalId) ?? null;
-      } catch (problem) {
-        this.context?.status?.(`approval metadata недоступны: ${problem.message ?? problem}`);
-      }
-    }
-    if (this.approvalInfo?.approvalId !== approvalId) return;
-    if (this.approvalInfo.detailsLoaded) return;
-    this.approvalInfo = {
-      ...this.approvalInfo,
-      ...(detail ?? {}),
-      approvalId,
-      detailsLoaded: true,
-    };
-    this.renderApproval();
-  }
-
-  renderApproval() {
-    const box = this.root?.querySelector("#agent-approval");
-    const info = this.approvalInfo;
-    if (!box || !info) return;
-    box.hidden = false;
-    const decided = Boolean(info.decided_by || (info.status && info.status !== "pending"));
-    const text = this.root.querySelector("#agent-approval-text");
-    text.textContent = decided
-      ? `Одобрение ${info.status ?? "decided"}: ${info.approvalId}`
-      : `Требуется одобрение: ${info.approvalId}`;
-    const meta = this.root.querySelector("#agent-approval-meta");
-    const metaText = approvalMetaLines(info).join(" · ");
-    meta.textContent = metaText;
-    meta.hidden = metaText === "";
-    const decision = this.root.querySelector("#agent-approval-decision");
-    const decisionText = approvalDecisionLine(info);
-    decision.textContent = decisionText;
-    decision.hidden = decisionText === "";
-    const button = this.root.querySelector("#agent-approve");
-    if (button) {
-      button.textContent = this.pending?.role && this.pending?.cwd
-        ? "Одобрить и создать"
-        : "Одобрить";
-      button.hidden = decided;
-    }
-  }
-
-  hideApproval() {
-    const box = this.root?.querySelector("#agent-approval");
-    if (box) box.hidden = true;
-    this.approvalInfo = null;
-  }
-
-  async createSession() {
-    const role = this.root.querySelector("#agent-role").value;
-    const cwd = this.root.querySelector("#agent-cwd").value.trim();
-    if (!role || !cwd) {
-      this.showError("Нужны роль и каталог");
-      return;
-    }
-    this.showError("");
-    this.hideApproval();
-    this.pending = null;
-    try {
-      const payload = await createAgentSession({ role, cwd });
-      await this.loadSessions();
-      await this.selectSession(payload?.session ?? payload);
-    } catch (problem) {
-      const approvalId =
-        problem.approvalId ??
-        problem.payload?.approval_id ??
-        problem.payload?.error?.approval_id;
-      if (approvalId) {
-        this.pending = { role, cwd, approvalId };
-        this.showApproval(approvalId);
-        return;
-      }
-      this.showError(`Сессия не создана: ${problem.message ?? problem}`);
-    }
-  }
-
-  async approveAndCreate() {
-    const pending = this.pending;
-    const approvalId = pending?.approvalId ?? this.approvalInfo?.approvalId;
-    if (!approvalId) return;
-    const button = this.root.querySelector("#agent-approve");
-    button.disabled = true;
-    this.showError("");
-    try {
-      const approval = await approveAgentApproval(approvalId);
-      if (approval && typeof approval === "object") {
-        this.showApproval(approvalId, approval);
-      }
-      if (pending?.role && pending?.cwd) {
-        const payload = await createAgentSession({
-          role: pending.role,
-          cwd: pending.cwd,
-          approvalId,
-        });
-        await this.loadSessions();
-        await this.selectSession(payload?.session ?? payload);
-      } else if (this.current && !this.busy) {
-        await this.loadTurns();
-      }
-      this.hideApproval();
-      this.pending = null;
-    } catch (problem) {
-      this.showError(`Одобрение не удалось: ${problem.message ?? problem}`);
-    } finally {
-      button.disabled = false;
-    }
-  }
-
-  showError(message) {
-    const error = this.root?.querySelector("#agent-error");
-    if (!error) return;
-    error.hidden = message === "";
-    error.textContent = message;
-  }
-
-  async loadSessions() {
-    this.showError("");
-    const list = this.root.querySelector("#agent-sessions");
-    list.replaceChildren();
-    try {
-      const payload = await listAgentSessions();
-      const sessions = payload.sessions ?? [];
-      if (sessions.length === 0) {
-        const empty = document.createElement("p");
-        empty.className = "muted";
-        empty.textContent = "Сессий нет. Создайте через hellen-agent CLI.";
-        list.append(empty);
-        return;
-      }
-      for (const session of sessions) {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "session-button";
-        button.textContent = `${session.id} · ${session.role} · rev=${session.role_rev ?? "—"}`;
-        button.addEventListener("click", () => {
-          void this.selectSession(session);
-        });
-        list.append(button);
-      }
-      if (!this.current) {
-        await this.selectSession(sessions[0]);
-      }
-    } catch (problem) {
-      this.showError(this.errorText("Рантайм недоступен", problem));
-    }
-  }
-
-  async selectSession(value) {
-    const id = typeof value === "string" ? value : value?.id;
-    if (!id) return;
-    if (typeof value === "object" && value.kind && value.kind !== "session") {
-      return;
-    }
-    if (this.selecting) return;
-    if (this.current === id && !this.lastLoadError) return;
-    this.selecting = true;
-    this.current = id;
-    this.lastLoadError = false;
-    this.showError("");
-    this.root.querySelector("#agent-session").textContent = `Сессия ${id}`;
-    const input = this.root.querySelector("#agent-input");
-    const send = this.root.querySelector("#agent-send");
-    const file = this.root.querySelector("#agent-file");
-    input.disabled = false;
-    send.disabled = false;
-    if (file) file.disabled = false;
-    input.placeholder = "Сообщение агенту";
-    try {
-      await this.loadTurns();
-    } finally {
-      this.selecting = false;
-    }
-  }
-
-  async loadTurns() {
-    if (!this.current) return;
-    const messages = this.root.querySelector("#agent-messages");
-    messages.replaceChildren();
-    this.clearSelection();
-    try {
-      const [linePayload, turnsPayload, summariesPayload] = await Promise.all([
-        getAgentLine(this.current),
-        getAgentTurns(this.current),
-        listAgentRangeSummaries(this.current).catch(() => ({ summaries: [] })),
-      ]);
-      this.allTurns = turnsPayload.turns ?? [];
-      this.summaries = summariesPayload.summaries ?? [];
-      const byId = new Map(this.allTurns.map((turn) => [turn.id, turn]));
-      const lineTurns = (linePayload.turns ?? [])
-        .map((item) => (typeof item === "string" ? byId.get(item) : item))
-        .filter(Boolean);
-      this.lineTurns = lineTurns;
-      this.line = {
-        ...linePayload,
-        turns: lineTurns.map((turn) => turn.id),
-      };
-      const stepEntries = await Promise.all(
-        lineTurns
-          .filter((turn) => turn.author === "agent")
-          .map(async (turn) => {
-            try {
-              const payload = await getAgentSteps(this.current, turn.id);
-              return [turn.id, payload.steps ?? []];
-            } catch {
-              return [turn.id, []];
-            }
-          }),
-      );
-      this.stepsByTurn = new Map(stepEntries);
-      if (lineTurns.length === 0) {
-        const empty = document.createElement("p");
-        empty.className = "muted";
-        empty.textContent = "В линии пока нет сообщений.";
-        messages.append(empty);
-      }
-      lineTurns.forEach((turn, index) => {
-        messages.append(this.message(turn, index));
-      });
-      this.renderSummaries();
-      this.updateContext();
-      messages.scrollTop = messages.scrollHeight;
-    } catch (problem) {
-      this.lastLoadError = true;
-      this.showError(this.errorText("История недоступна", problem));
-    }
-  }
-
-  errorText(prefix, problem) {
-    if (problem?.status === 429) {
-      return "Слишком много запросов. Подожди пару секунд.";
-    }
-    return `${prefix}: ${problem?.message ?? problem}`;
-  }
-
-  message(turn, index = 0) {
-    const row = document.createElement("article");
-    row.className = `message ${turn.author}`;
-    row.dataset.turnId = turn.id;
-
-    const meta = document.createElement("div");
-    meta.className = "meta";
-    const select = document.createElement("input");
-    select.type = "checkbox";
-    select.className = "range-select";
-    select.checked = this.selected.has(turn.id);
-    select.addEventListener("change", () => {
-      if (select.checked) this.selected.add(turn.id);
-      else this.selected.delete(turn.id);
-      this.updateSelection();
-    });
-    meta.append(select, ` ${index + 1}. ${turn.author} · ${turn.created_at}`);
-
-    const text = document.createElement("div");
-    text.className = "message-text";
-    text.textContent = turn.text;
-
-    row.append(meta, text);
-    const attachments = this.attachmentsElement(turn.attachments);
-    if (attachments) row.append(attachments);
-    if (turn.frame_id) {
-      const frame = document.createElement("div");
-      frame.className = "meta";
-      frame.textContent = `frame ${turn.frame_id}`;
-      row.append(frame);
-    }
-
-    const steps = this.stepsByTurn.get(turn.id) ?? [];
-    if (steps.length > 0) {
-      row.append(this.toolStepsElement(steps));
-    }
-
-    const siblings = this.allTurns.filter((item) => item.parent_id === turn.parent_id);
-    if (siblings.length > 1) {
-      const branches = document.createElement("div");
-      branches.className = "meta";
-      branches.append("ветки: ");
-      siblings.forEach((sibling, branchIndex) => {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "session-button";
-        button.textContent = sibling.id === turn.id ? `● ${branchIndex + 1}` : `${branchIndex + 1}`;
-        button.title = sibling.text.slice(0, 120);
-        button.addEventListener("click", () => {
-          void this.setTip(sibling.id);
-        });
-        branches.append(button, " ");
-      });
-      row.append(branches);
-    }
-    return row;
-  }
-
-  attachmentsElement(attachments) {
-    const refs = Array.isArray(attachments) ? attachments : [];
-    if (refs.length === 0) return null;
-    const box = document.createElement("div");
-    box.className = "attachments";
-    for (const ref of refs) {
-      if (!ref?.sha256) continue;
-      const figure = document.createElement("figure");
-      figure.className = "attachment";
-      const mediaType = ref.media_type ?? "application/octet-stream";
-      if (mediaType.startsWith("image/")) {
-        const img = document.createElement("img");
-        img.src = blobUrl(ref.sha256);
-        img.alt = `attachment ${mediaType}`;
-        img.loading = "lazy";
-        img.addEventListener("error", () => figure.classList.add("failed"));
-        figure.append(img);
-      } else {
-        const link = document.createElement("a");
-        link.href = blobUrl(ref.sha256);
-        link.textContent = mediaType;
-        figure.append(link);
-      }
-      const caption = document.createElement("figcaption");
-      caption.textContent = `${mediaType} · ${ref.size ?? "?"} B · ${ref.sha256.slice(0, 12)}`;
-      figure.append(caption);
-      box.append(figure);
-    }
-    return box.childElementCount > 0 ? box : null;
-  }
-
-  attachmentRefs() {
-    return this.pendingAttachments.map((item) => ({
-      sha256: item.sha256,
-      media_type: item.media_type,
-      size: item.size,
-    }));
-  }
-
-  async uploadSelectedFiles(files) {
-    if (!this.current || !files || files.length === 0) return;
-    const input = this.root.querySelector("#agent-file");
-    this.showError("");
-    for (const file of files) {
-      if (!file.type.startsWith("image/")) {
-        this.showError(`Файл ${file.name}: поддерживаются только изображения`);
-        continue;
-      }
-      if (file.size > MAX_ATTACHMENT_BYTES) {
-        this.showError(`Файл ${file.name} больше 10 МБ`);
-        continue;
-      }
-      try {
-        this.context?.status?.(`загрузка ${file.name}…`);
-        const uploaded = await uploadBlob({
-          mediaType: file.type,
-          dataBase64: await fileToBase64(file),
-        });
-        if (!this.pendingAttachments.some((item) => item.sha256 === uploaded.sha256)) {
-          this.pendingAttachments.push({
-            sha256: uploaded.sha256,
-            media_type: uploaded.media_type,
-            size: uploaded.size,
-            name: file.name,
-          });
-        }
-        this.renderAttachments();
-        this.context?.status?.(`изображение прикреплено: ${file.name}`);
-      } catch (problem) {
-        this.showError(`Загрузка ${file.name} не удалась: ${this.attachmentErrorText(problem)}`);
-      }
-    }
-    if (input) input.value = "";
-  }
-
-  attachmentErrorText(problem) {
-    if (problem?.status === 413 || problem?.code === "blob_too_large") {
-      return "файл слишком большой";
-    }
-    if (problem?.status === 403) {
-      return "нет прав на загрузку файла";
-    }
-    if (problem?.status === 400) {
-      return `некорректный файл: ${problem.message ?? problem}`;
-    }
-    return problem?.message ?? String(problem);
-  }
-
-  renderAttachments() {
-    const box = this.root?.querySelector("#agent-attachments");
-    if (!box) return;
-    box.replaceChildren();
-    box.hidden = this.pendingAttachments.length === 0;
-    for (const attachment of this.pendingAttachments) {
-      const item = document.createElement("div");
-      item.className = "attachment";
-      const img = document.createElement("img");
-      img.src = blobUrl(attachment.sha256);
-      img.alt = attachment.name ?? attachment.media_type;
-      img.loading = "lazy";
-      const caption = document.createElement("span");
-      caption.textContent = `${attachment.name ?? attachment.media_type} · ${attachment.size} B`;
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.textContent = "×";
-      remove.title = "Убрать вложение";
-      remove.addEventListener("click", () => {
-        this.pendingAttachments = this.pendingAttachments.filter(
-          (entry) => entry.sha256 !== attachment.sha256,
-        );
-        this.renderAttachments();
-      });
-      item.append(img, caption, remove);
-      box.append(item);
-    }
-  }
-
-  clearAttachments() {
-    this.pendingAttachments = [];
-    this.renderAttachments();
-    const input = this.root?.querySelector("#agent-file");
-    if (input) input.value = "";
-  }
-
-  appendImageRefs(container, refs) {
-    for (const ref of refs) {
-      const figure = document.createElement("figure");
-      figure.className = "tool-image";
-      const img = document.createElement("img");
-      img.src = blobUrl(ref.sha256);
-      img.alt = `tool image ${ref.media_type}`;
-      img.loading = "lazy";
-      img.addEventListener("error", () => figure.classList.add("failed"));
-      const caption = document.createElement("figcaption");
-      caption.textContent =
-        `${ref.media_type}${ref.size != null ? ` · ${ref.size} B` : ""} · ` +
-        `${ref.sha256.slice(0, 12)}`;
-      figure.append(img, caption);
-      container.append(figure);
-    }
-  }
-
-  imageRefsElement(refs) {
-    if (!refs || refs.length === 0) return null;
-    const box = document.createElement("div");
-    box.className = "tool-images";
-    this.appendImageRefs(box, refs);
-    return box;
-  }
-
-  toolStepsElement(steps) {
-    const box = document.createElement("div");
-    box.className = "tool-steps";
-    for (const step of steps) {
-      const call = step.tool_call ?? {};
-      const result = step.tool_result ?? {};
-      const ok = result.ok !== false;
-      const row = document.createElement("div");
-      row.className = "tool-step";
-      row.classList.toggle("failed", !ok);
-      const header = document.createElement("div");
-      header.className = "meta";
-      header.textContent = `tool ${result.name || call.name || "?"} · ${ok ? "ok" : "error"}`;
-      const body = document.createElement("div");
-      body.className = "message-text";
-      const value = ok ? result.output : result.error ?? result.output;
-      body.textContent = formatToolValue(value);
-      row.append(header, body);
-      const images = this.imageRefsElement(extractImageRefs(value));
-      if (images) row.append(images);
-      box.append(row);
-    }
-    return box;
-  }
-
-  async setTip(turnId) {
-    if (!this.current) return;
-    this.showError("");
-    try {
-      await setAgentLineTip(this.current, turnId);
-      await this.loadTurns();
-    } catch (problem) {
-      this.showError(`Ветка не выбрана: ${problem.message ?? problem}`);
-    }
-  }
-
-  clearSelection() {
-    this.selected.clear();
-    this.root?.querySelectorAll(".range-select").forEach((box) => {
-      box.checked = false;
-    });
-    this.updateSelection();
-  }
-
-  updateSelection() {
-    const count = this.selected.size;
-    const label = this.root?.querySelector("#agent-selection");
-    const button = this.root?.querySelector("#agent-summarize");
-    if (label) {
-      label.textContent = count === 0 ? "диапазон не выбран" : `выбрано: ${count}`;
-    }
-    if (button) button.disabled = count === 0;
-  }
-
-  updateContext() {
-    const box = this.root?.querySelector("#agent-context");
-    if (!box) return;
-    const lineTurns = this.lineTurns ?? [];
-    const chars = lineTurns.reduce(
-      (total, turn) => total + (turn.text?.length ?? 0),
-      0,
-    );
-    if (chars >= this.threshold) {
-      box.hidden = false;
-      box.textContent =
-        `Контекст линии: ${chars} символов, порог ${this.threshold}. ` +
-        "Выберите непрерывный диапазон и сожмите — автоматически не сжимается.";
-    } else {
-      box.hidden = true;
-      box.textContent = "";
-    }
-  }
-
-  renderSummaries() {
-    const list = this.root?.querySelector("#agent-summaries");
-    if (!list) return;
-    list.replaceChildren();
-    for (const summary of this.summaries) {
-      const card = document.createElement("article");
-      card.className = "card";
-      const title = document.createElement("h3");
-      title.textContent = `range summary · ${summary.ratio ?? "?"} · ${summary.turns.length} turns`;
-      const text = document.createElement("div");
-      text.className = "summary";
-      text.textContent = summary.text;
-      card.append(title, text);
-      if (summary.orphaned) {
-        const badgeNode = document.createElement("span");
-        badgeNode.className = "badge readonly";
-        badgeNode.textContent = "orphaned";
-        card.append(badgeNode);
-      }
-      list.append(card);
-    }
-  }
-
-  async summarizeSelection() {
-    if (!this.current || this.busy) return;
-    const lineIds = this.line?.turns ?? [];
-    const indices = lineIds
-      .map((turnId, index) => (this.selected.has(turnId) ? index : -1))
-      .filter((index) => index >= 0);
-    if (indices.length === 0) {
-      this.showError("Выберите диапазон в линии");
-      return;
-    }
-    const start = Math.min(...indices);
-    const end = Math.max(...indices);
-    if (indices.length !== end - start + 1) {
-      this.showError("Диапазон должен быть непрерывным");
-      return;
-    }
-    const ratio = Number(this.root.querySelector("#agent-ratio").value) / 100;
-    if (!(ratio > 0 && ratio < 1)) {
-      this.showError("Сжатие должно быть от 1 до 90%");
-      return;
-    }
-    const turns = lineIds.slice(start, end + 1);
-    this.showError("");
-    this.busy = true;
-    try {
-      await createAgentRangeSummary(this.current, turns, ratio);
-      await this.loadTurns();
-    } catch (problem) {
-      this.showError(`Выжимка не создана: ${problem.message ?? problem}`);
-    } finally {
-      this.busy = false;
-    }
-  }
-
-  async send() {
-    if (!this.current || this.busy) return;
-    const input = this.root.querySelector("#agent-input");
-    const send = this.root.querySelector("#agent-send");
-    const text = input.value.trim();
-    if (!text) return;
-    const attachments = this.attachmentRefs();
-
-    this.busy = true;
-    input.disabled = true;
-    send.disabled = true;
-    this.showError("");
-    const messages = this.root.querySelector("#agent-messages");
-    let agentRow = null;
-    let agentText = null;
-    const toolRows = new Map();
-    let toolSeq = 0;
-
-    const ensureAgentRow = () => {
-      if (agentRow !== null) return;
-      agentRow = document.createElement("article");
-      agentRow.className = "message agent";
-      const meta = document.createElement("div");
-      meta.className = "meta";
-      meta.textContent = "agent · streaming";
-      agentText = document.createElement("div");
-      agentText.className = "message-text";
-      agentRow.append(meta, agentText);
-      messages.append(agentRow);
-    };
-
-    const ensureToolRow = (call = {}, result = {}) => {
-      const id = call.id || result.call_id || `tool-${++toolSeq}`;
-      let entry = toolRows.get(id);
-      if (!entry) {
-        const row = document.createElement("article");
-        row.className = "message agent tool";
-        row.dataset.toolCallId = id;
-        const meta = document.createElement("div");
-        meta.className = "meta";
-        const body = document.createElement("div");
-        body.className = "message-text";
-        const images = document.createElement("div");
-        images.className = "tool-images";
-        images.hidden = true;
-        row.append(meta, body, images);
-        entry = { row, meta, body, images };
-        toolRows.set(id, entry);
-        messages.append(row);
-      }
-      return entry;
-    };
-
-    try {
-      await streamAgentMessage(this.current, text, (event) => {
-        if (event.type === "user") {
-          messages.append(this.message(event.turn));
-        } else if (event.type === "delta") {
-          ensureAgentRow();
-          agentText.textContent += event.text;
-        } else if (event.type === "tool_call") {
-          const call = event.tool_call ?? {};
-          const entry = ensureToolRow(call);
-          entry.meta.textContent = `tool ${call.name ?? "?"} · running`;
-          entry.body.textContent = formatToolValue(call.arguments);
-          entry.images.replaceChildren();
-          entry.images.hidden = true;
-          this.context?.status?.(`tool ${call.name ?? "?"}…`);
-        } else if (event.type === "tool_result") {
-          const result = event.tool_result ?? {};
-          const call = event.tool_call ?? {};
-          const entry = ensureToolRow(call, result);
-          const name = result.name || call.name || "?";
-          const ok = result.ok !== false;
-          entry.meta.textContent = `tool ${name} · ${ok ? "ok" : "error"}`;
-          const value = ok ? result.output : result.error ?? result.output;
-          entry.body.textContent = formatToolValue(value);
-          entry.images.replaceChildren();
-          const refs = extractImageRefs(value);
-          if (refs.length > 0) {
-            this.appendImageRefs(entry.images, refs);
-            entry.images.hidden = false;
-          } else {
-            entry.images.hidden = true;
-          }
-          entry.row.classList.toggle("failed", !ok);
-          this.context?.status?.(`tool ${name}: ${ok ? "ok" : "error"}`);
-        } else if (event.type === "done") {
-          ensureAgentRow();
-          if (!agentText.textContent && event.turn?.text) {
-            agentText.textContent = event.turn.text;
-          }
-          if (agentRow !== null) {
-            const frameLine = document.createElement("div");
-            frameLine.className = "meta";
-            frameLine.textContent = `frame ${event.frame_id}`;
-            agentRow.append(frameLine);
-            if (event.usage) {
-              const tokens = document.createElement("div");
-              tokens.className = "meta";
-              tokens.textContent =
-                `tokens ${event.usage.total_tokens} ` +
-                `(${event.usage.prompt_tokens}+${event.usage.completion_tokens})`;
-              agentRow.append(tokens);
-            }
-          }
-        } else if (event.type === "error") {
-          throw new Error(event.message || event.code || "stream error");
-        }
-        messages.scrollTop = messages.scrollHeight;
-      }, { attachments });
-      input.value = "";
-      this.clearAttachments();
-      await this.loadTurns();
-    } catch (problem) {
-      this.showError(`Отправка не удалась: ${problem.message ?? problem}`);
-      await this.loadTurns();
-    } finally {
-      this.busy = false;
-      input.disabled = false;
-      send.disabled = false;
-      input.focus();
-    }
-  }
-
-  focusComposer() {
-    const input = this.root?.querySelector("#agent-input");
-    if (input && !input.disabled) input.focus();
-  }
-
-  handleRuntimeEvent(event) {
-    const type = event?.type;
-    const data = event?.data ?? {};
-    if (type === "approval.created") {
-      const approvalId = data.approval_id ?? data.id;
-      if (!approvalId) return;
-      this.showApproval(approvalId, {...data, sessionId: data.session_id});
-      if (!data.session_id && data.role && data.cwd) {
-        this.pending = { role: data.role, cwd: data.cwd, approvalId };
-      } else {
-        this.pending = null;
-      }
-      this.context?.status?.(`одобрение: ${approvalId}`);
-      return;
-    }
-    if (type === "approval.decided") {
-      const approvalId = data.id ?? data.approval_id;
-      if (approvalId) {
-        this.showApproval(approvalId, {...data, detailsLoaded: true});
-      } else {
-        this.hideApproval();
-      }
-      this.pending = null;
-      this.context?.status?.(`одобрение ${approvalId ?? ""} решено`);
-      if (this.current && data.session_id === this.current) {
-        this.scheduleTurnsReload();
-      }
-      return;
-    }
-    if (type === "session.created") {
-      const id = data.id ?? data.session_id ?? "";
-      this.context?.status?.(`сессия создана: ${id}`);
-      this.scheduleSessionsReload();
-      return;
-    }
-    if (type === "session.message_sent") {
-      const id = data.session_id ?? "";
-      this.context?.status?.(`сообщение сохранено: ${id}`);
-      if (id && id === this.current) {
-        this.scheduleTurnsReload();
-      }
-      return;
-    }
-    if (type === "agent.created" || type === "agent.status" || type === "agent.result") {
-      this.updateAgent(data);
-    }
-  }
-
-  updateAgent(data) {
-    const id = data?.agent_id;
-    if (!id) return;
-    const previous = this.agents.get(id) ?? { agent_id: id };
-    const next = { ...previous, ...data };
-    if (data?.result && typeof data.result === "object") {
-      next.result = data.result;
-    }
-    this.agents.set(id, next);
-    this.renderAgents();
-    const status = next.status ?? "unknown";
-    this.context?.status?.(`agent ${id}: ${status}`);
-  }
-
-  renderAgents() {
-    const box = this.root?.querySelector("#agent-agents");
-    if (!box) return;
-    box.replaceChildren();
-    const count = this.root.querySelector("#agent-agents-count");
-    if (count) count.textContent = `${this.agents.size}`;
-    for (const agent of this.agents.values()) {
-      const card = document.createElement("article");
-      card.className = "card agent-card";
-      const title = document.createElement("h3");
-      title.textContent = `${agent.kind ?? agent.mode ?? "agent"} · ${agent.agent_id}`;
-      const meta = document.createElement("div");
-      meta.className = "meta";
-      meta.textContent = [
-        agent.status ?? "unknown",
-        agent.role ? `role=${agent.role}` : "",
-        agent.project ? `project=${agent.project}` : "",
-      ]
-        .filter(Boolean)
-        .join(" · ");
-      const result = document.createElement("div");
-      result.className = "summary";
-      const text = agent.result?.text ?? agent.result?.error ?? agent.report?.text ?? "";
-      result.textContent = text || "—";
-      card.append(title, meta, result);
-      box.append(card);
-    }
-  }
-
-  setSession(entity) {
-    void this.selectSession(entity);
   }
 }
