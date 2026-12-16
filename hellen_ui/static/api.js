@@ -155,9 +155,21 @@ export async function getAgentSteps(sessionId, turnId = null) {
   );
 }
 
-export async function sendAgentMessage(sessionId, text, approvalId = null) {
+export async function uploadBlob({ mediaType, dataBase64 }) {
+  return request("/api/v1/blobs", {
+    method: "POST",
+    body: { media_type: mediaType, data_base64: dataBase64 },
+  });
+}
+
+export function blobUrl(sha256) {
+  return `/api/v1/blobs/${encodeURIComponent(sha256)}`;
+}
+
+export async function sendAgentMessage(sessionId, text, approvalId = null, attachments = []) {
   const body = { text };
   if (approvalId !== null) body.approval_id = approvalId;
+  if (attachments.length > 0) body.attachments = attachments;
   return request(`/api/v1/sessions/${encodeURIComponent(sessionId)}/messages`, {
     method: "POST",
     body,
@@ -289,10 +301,11 @@ export async function streamAgentMessage(
   sessionId,
   text,
   onEvent,
-  { approvalId = null } = {},
+  { approvalId = null, attachments = [] } = {},
 ) {
   const body = { text };
   if (approvalId !== null) body.approval_id = approvalId;
+  if (attachments.length > 0) body.attachments = attachments;
   const response = await fetch(
     `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages/stream`,
     {

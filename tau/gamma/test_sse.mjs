@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   approvalDecisionLine,
   approvalMetaLines,
+  blobUrl,
   createRole,
   debounce,
   getAgentApproval,
@@ -14,6 +15,7 @@ import {
   streamAgentMessage,
   subscribeRuntimeEvents,
   updateModelSettings,
+  uploadBlob,
   updateRole,
 } from "../../hellen_ui/static/api.js";
 
@@ -312,6 +314,50 @@ test("model settings client reads and updates safe payload", async () => {
     assert.equal(body.url, "http://localhost:1/v1");
     assert.equal(body.api_key, "secret");
     assert.equal(body.tools[0], "echo");
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+
+test("blob upload and message attachments payload", async () => {
+  const previousFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, options });
+    if (url === "/api/v1/sessions/s1/messages/stream") {
+      const body = [
+        'event: message.start\ndata: {"type":"message.start","turn":{"id":"t1","author":"user","text":"hi","attachments":[{"sha256":"' + "a".repeat(64) + '","media_type":"image/png","size":2}]}}\n\n',
+        'event: message.done\ndata: {"type":"message.done","turn":{"id":"t2","author":"agent","text":"ok"},"frame_id":"f"}\n\n',
+      ].join("");
+      return new Response(body, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    }
+    return new Response(
+      JSON.stringify({
+        sha256: "a".repeat(64),
+        media_type: "image/png",
+        size: 2,
+      }),
+      { status: 201, headers: { "Content-Type": "application/json" } },
+    );
+  };
+  try {
+    const uploaded = await uploadBlob({ mediaType: "image/png", dataBase64: "aGk=" });
+    assert.equal(uploaded.sha256, "a".repeat(64));
+    assert.equal(blobUrl(uploaded.sha256), `/api/v1/blobs/${"a".repeat(64)}`);
+    await streamAgentMessage("s1", "hi", () => {}, {
+      attachments: [{ sha256: uploaded.sha256, media_type: "image/png", size: 2 }],
+    });
+    const uploadBody = JSON.parse(calls[0].options.body);
+    assert.equal(calls[0].url, "/api/v1/blobs");
+    assert.equal(calls[0].options.method, "POST");
+    assert.equal(uploadBody.media_type, "image/png");
+    assert.equal(uploadBody.data_base64, "aGk=");
+    const streamBody = JSON.parse(calls[1].options.body);
+    assert.equal(streamBody.attachments[0].sha256, "a".repeat(64));
   } finally {
     globalThis.fetch = previousFetch;
   }

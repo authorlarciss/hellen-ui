@@ -135,6 +135,16 @@ def test_line_and_range_summary_controls() -> None:
     assert "restart_required" in panels
     assert "api_key_set" in panels
     assert "modelErrorText" in panels
+    assert "uploadBlob" in api and "uploadBlob" in panels
+    assert "blobUrl" in api and "blobUrl" in panels
+    assert "agent-file" in panels
+    assert "agent-attachments" in panels
+    assert "pendingAttachments" in panels
+    assert "MAX_ATTACHMENT_BYTES" in panels
+    assert "attachmentErrorText" in panels
+    assert "clearAttachments" in panels
+    assert "attachments" in api and "attachments" in panels
+    assert "blob_too_large" in panels
     assert "archivePanel.handleRuntimeEvent" in read("app.js")
 
 

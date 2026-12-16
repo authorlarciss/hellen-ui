@@ -67,6 +67,9 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 },
             )
             return
+        if path.startswith("/api/v1/blobs/"):
+            self._bytes(200, b"fake-png", "image/png")
+            return
         if path == "/api/v1/entities/s-1":
             self._json(
                 200,
@@ -197,6 +200,22 @@ class FakeRuntime(BaseHTTPRequestHandler):
         if path == "/api/v1/entities":
             self._json(405, {"code": "readonly", "message": "archive readonly"})
             return
+        if path == "/api/v1/blobs":
+            if body.get("media_type") == "bad/type":
+                self._json(400, {"code": "bad_request", "message": "bad media"})
+                return
+            if body.get("media_type") == "too/large":
+                self._json(413, {"code": "blob_too_large", "message": "too large"})
+                return
+            self._json(
+                201,
+                {
+                    "sha256": "a" * 64,
+                    "media_type": body.get("media_type"),
+                    "size": 2,
+                },
+            )
+            return
         if path == "/api/v1/roles":
             if body.get("id") == "role-denied":
                 self._json(403, {"code": "forbidden", "message": "scope roles.write required"})
@@ -301,6 +320,13 @@ class FakeRuntime(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
         self.wfile.write(payload)
+
+    def _bytes(self, status: int, data: bytes, content_type: str) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     def _json(self, status: int, body: dict[str, Any]) -> None:
         payload = json.dumps(body).encode()
@@ -577,6 +603,45 @@ def test_model_settings_proxy(ui: Any) -> None:
         assert response.status == 200
         updated = json.load(response)
     assert updated["model"] == "m3"
+
+
+def test_blob_upload_download_and_message_attachments(ui: Any) -> None:
+    server, _ = ui
+    port = server.server_address[1]
+
+    status, _, body = post(
+        port,
+        "/api/v1/blobs",
+        {"media_type": "image/png", "data_base64": "aGk="},
+    )
+    assert status == 201
+    uploaded = json.loads(body)
+    assert uploaded["sha256"] == "a" * 64
+    assert uploaded["media_type"] == "image/png"
+
+    status, headers, body = get(port, "/api/v1/blobs/" + "a" * 64)
+    assert status == 200
+    assert headers["Content-Type"] == "image/png"
+    assert body == b"fake-png"
+
+    status, _, body = post(
+        port,
+        "/api/v1/blobs",
+        {"media_type": "too/large", "data_base64": "aGk="},
+    )
+    assert status == 413
+    assert json.loads(body)["code"] == "blob_too_large"
+
+    status, _, body = post(
+        port,
+        "/api/v1/sessions/s-1/messages",
+        {
+            "text": "with image",
+            "attachments": [{"sha256": uploaded["sha256"], "media_type": "image/png", "size": 2}],
+        },
+    )
+    assert status == 200
+    assert FakeRuntime.posts[-1]["body"]["attachments"][0]["sha256"] == uploaded["sha256"]
 
 
 def test_readonly_and_unknown(ui: Any) -> None:

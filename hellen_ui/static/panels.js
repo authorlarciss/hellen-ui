@@ -2,6 +2,7 @@ import {
   approvalDecisionLine,
   approvalMetaLines,
   approveAgentApproval,
+  blobUrl,
   createAgentRangeSummary,
   createAgentSession,
   createRole,
@@ -22,7 +23,23 @@ import {
   streamAgentMessage,
   updateModelSettings,
   updateRole,
+  uploadBlob,
 } from "./api.js";
+
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result ?? "");
+      const comma = result.indexOf(",");
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error ?? new Error("file read failed"));
+    reader.readAsDataURL(file);
+  });
+}
 
 const KIND_OPTIONS = [
   ["", "все виды"],
@@ -285,6 +302,7 @@ export class AgentPanel extends Panel {
     this.roles = [];
     this.editingRoleId = null;
     this.modelSettings = null;
+    this.pendingAttachments = [];
     this.stepsByTurn = new Map();
     this.approvalInfo = null;
     this.scheduleSessionsReload = debounce(() => {
@@ -390,8 +408,12 @@ export class AgentPanel extends Panel {
       <div id="agent-summaries" class="session-list"></div>
       <div id="agent-error" class="error" hidden></div>
       <div id="agent-messages" class="messages" aria-live="polite"></div>
+      <div id="agent-attachments" class="attachments" hidden></div>
       <div class="composer">
         <textarea id="agent-input" disabled placeholder="Выберите сессию"></textarea>
+        <label class="file-pick">Изображение
+          <input id="agent-file" type="file" accept="image/*" multiple disabled>
+        </label>
         <button id="agent-send" disabled>Отправить</button>
       </div>
     `;
@@ -414,6 +436,9 @@ export class AgentPanel extends Panel {
     });
     this.root.querySelector("#agent-send").addEventListener("click", () => {
       void this.send();
+    });
+    this.root.querySelector("#agent-file").addEventListener("change", (event) => {
+      void this.uploadSelectedFiles(event.target.files);
     });
     this.root.querySelector("#agent-input").addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey) {
@@ -960,8 +985,10 @@ export class AgentPanel extends Panel {
     this.root.querySelector("#agent-session").textContent = `Сессия ${id}`;
     const input = this.root.querySelector("#agent-input");
     const send = this.root.querySelector("#agent-send");
+    const file = this.root.querySelector("#agent-file");
     input.disabled = false;
     send.disabled = false;
+    if (file) file.disabled = false;
     input.placeholder = "Сообщение агенту";
     try {
       await this.loadTurns();
@@ -1053,6 +1080,8 @@ export class AgentPanel extends Panel {
     text.textContent = turn.text;
 
     row.append(meta, text);
+    const attachments = this.attachmentsElement(turn.attachments);
+    if (attachments) row.append(attachments);
     if (turn.frame_id) {
       const frame = document.createElement("div");
       frame.className = "meta";
@@ -1084,6 +1113,130 @@ export class AgentPanel extends Panel {
       row.append(branches);
     }
     return row;
+  }
+
+  attachmentsElement(attachments) {
+    const refs = Array.isArray(attachments) ? attachments : [];
+    if (refs.length === 0) return null;
+    const box = document.createElement("div");
+    box.className = "attachments";
+    for (const ref of refs) {
+      if (!ref?.sha256) continue;
+      const figure = document.createElement("figure");
+      figure.className = "attachment";
+      const mediaType = ref.media_type ?? "application/octet-stream";
+      if (mediaType.startsWith("image/")) {
+        const img = document.createElement("img");
+        img.src = blobUrl(ref.sha256);
+        img.alt = `attachment ${mediaType}`;
+        img.loading = "lazy";
+        img.addEventListener("error", () => figure.classList.add("failed"));
+        figure.append(img);
+      } else {
+        const link = document.createElement("a");
+        link.href = blobUrl(ref.sha256);
+        link.textContent = mediaType;
+        figure.append(link);
+      }
+      const caption = document.createElement("figcaption");
+      caption.textContent = `${mediaType} · ${ref.size ?? "?"} B · ${ref.sha256.slice(0, 12)}`;
+      figure.append(caption);
+      box.append(figure);
+    }
+    return box.childElementCount > 0 ? box : null;
+  }
+
+  attachmentRefs() {
+    return this.pendingAttachments.map((item) => ({
+      sha256: item.sha256,
+      media_type: item.media_type,
+      size: item.size,
+    }));
+  }
+
+  async uploadSelectedFiles(files) {
+    if (!this.current || !files || files.length === 0) return;
+    const input = this.root.querySelector("#agent-file");
+    this.showError("");
+    for (const file of files) {
+      if (!file.type.startsWith("image/")) {
+        this.showError(`Файл ${file.name}: поддерживаются только изображения`);
+        continue;
+      }
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        this.showError(`Файл ${file.name} больше 10 МБ`);
+        continue;
+      }
+      try {
+        this.context?.status?.(`загрузка ${file.name}…`);
+        const uploaded = await uploadBlob({
+          mediaType: file.type,
+          dataBase64: await fileToBase64(file),
+        });
+        if (!this.pendingAttachments.some((item) => item.sha256 === uploaded.sha256)) {
+          this.pendingAttachments.push({
+            sha256: uploaded.sha256,
+            media_type: uploaded.media_type,
+            size: uploaded.size,
+            name: file.name,
+          });
+        }
+        this.renderAttachments();
+        this.context?.status?.(`изображение прикреплено: ${file.name}`);
+      } catch (problem) {
+        this.showError(`Загрузка ${file.name} не удалась: ${this.attachmentErrorText(problem)}`);
+      }
+    }
+    if (input) input.value = "";
+  }
+
+  attachmentErrorText(problem) {
+    if (problem?.status === 413 || problem?.code === "blob_too_large") {
+      return "файл слишком большой";
+    }
+    if (problem?.status === 403) {
+      return "нет прав на загрузку файла";
+    }
+    if (problem?.status === 400) {
+      return `некорректный файл: ${problem.message ?? problem}`;
+    }
+    return problem?.message ?? String(problem);
+  }
+
+  renderAttachments() {
+    const box = this.root?.querySelector("#agent-attachments");
+    if (!box) return;
+    box.replaceChildren();
+    box.hidden = this.pendingAttachments.length === 0;
+    for (const attachment of this.pendingAttachments) {
+      const item = document.createElement("div");
+      item.className = "attachment";
+      const img = document.createElement("img");
+      img.src = blobUrl(attachment.sha256);
+      img.alt = attachment.name ?? attachment.media_type;
+      img.loading = "lazy";
+      const caption = document.createElement("span");
+      caption.textContent = `${attachment.name ?? attachment.media_type} · ${attachment.size} B`;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "×";
+      remove.title = "Убрать вложение";
+      remove.addEventListener("click", () => {
+        this.pendingAttachments = this.pendingAttachments.filter(
+          (entry) => entry.sha256 !== attachment.sha256,
+        );
+        this.renderAttachments();
+      });
+      item.append(img, caption, remove);
+      box.append(item);
+    }
+  }
+
+  clearAttachments() {
+    this.pendingAttachments = [];
+    this.renderAttachments();
+    const input = this.root?.querySelector("#agent-file");
+    if (input) input.value = "";
   }
 
   toolStepsElement(steps) {
@@ -1219,6 +1372,7 @@ export class AgentPanel extends Panel {
     const send = this.root.querySelector("#agent-send");
     const text = input.value.trim();
     if (!text) return;
+    const attachments = this.attachmentRefs();
 
     this.busy = true;
     input.disabled = true;
@@ -1310,8 +1464,9 @@ export class AgentPanel extends Panel {
           throw new Error(event.message || event.code || "stream error");
         }
         messages.scrollTop = messages.scrollHeight;
-      });
+      }, { attachments });
       input.value = "";
+      this.clearAttachments();
       await this.loadTurns();
     } catch (problem) {
       this.showError(`Отправка не удалась: ${problem.message ?? problem}`);
