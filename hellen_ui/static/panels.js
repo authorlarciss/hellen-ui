@@ -235,11 +235,15 @@ function formatToolValue(value) {
   }
 }
 
-function capabilityLabel(item) {
+export function capabilityLabel(item) {
   if (item == null) return "";
   if (typeof item === "string") return item;
   if (typeof item !== "object") return String(item);
-  return String(item.name ?? item.id ?? item.kind ?? item.title ?? JSON.stringify(item));
+  const primary = item.name ?? item.id ?? item.key ?? item.title ?? item.kind;
+  if (typeof primary === "string" && primary.trim()) return primary;
+  if (typeof item.model === "string" && item.model.trim()) return item.model;
+  if (typeof item.command === "string" && item.command.trim()) return item.command;
+  return "";
 }
 
 export function extractImageRefs(value) {
@@ -625,6 +629,8 @@ export class AgentPanel extends Panel {
     this.setupDraft = "";
     this.setupOpen = false;
     this.rail = null;
+    this.panelRoot = null;
+    this.modeLabel = null;
     this.threshold = 12000;
     this.scheduleSessionsReload = debounce(() => {
       if (this.root) void this.loadSessions();
@@ -637,7 +643,11 @@ export class AgentPanel extends Panel {
   /* DOM getters */
 
   q(selector) {
-    return this.root?.querySelector(selector) ?? null;
+    return (
+      this.root?.querySelector(selector) ??
+      this.panelRoot?.querySelector(selector) ??
+      null
+    );
   }
 
   threadEl() {
@@ -656,99 +666,104 @@ export class AgentPanel extends Panel {
     return this.q("#agent-input");
   }
 
+  renderParamsPanel() {
+    if (!this.panelRoot) return;
+    this.panelRoot.innerHTML = `
+      <div id="agent-params" class="params">
+        <section id="agent-approval" class="approval" hidden>
+          <div class="approval-head">
+            <span class="approval-icon" aria-hidden="true">!</span>
+            <div id="agent-approval-text" class="approval-text"></div>
+          </div>
+          <div id="agent-approval-meta" class="meta" hidden></div>
+          <div id="agent-approval-decision" class="meta" hidden></div>
+          <div class="approval-actions">
+            <button type="button" id="agent-approve" class="primary">Одобрить</button>
+          </div>
+        </section>
+        <section class="params-section">
+          <div class="params-head">
+            <h3>Разговор</h3>
+            <button type="button" id="params-refresh" class="icon-btn" title="Обновить детали">⟳</button>
+          </div>
+          <div id="session-params" class="param-rows"></div>
+        </section>
+        <section class="params-section chat-only" id="session-profile-section">
+          <div class="params-head">
+            <h3>Профиль сессии</h3>
+            <span id="session-profile-source" class="pill">—</span>
+          </div>
+          <div id="session-profile-params" class="param-rows"></div>
+        </section>
+        <section class="params-section chat-only" id="session-model-section">
+          <div class="params-head"><h3>Модель</h3></div>
+          <div id="session-model-params" class="param-rows"></div>
+        </section>
+        <section class="params-section chat-only">
+          <div class="params-head"><h3>Контекст и память</h3></div>
+          <div class="field-grid">
+            <label class="field">Порог, символов
+              <input id="agent-threshold" type="number" min="100" step="100" value="12000">
+            </label>
+            <label class="field">Сжатие, %
+              <input id="agent-ratio" type="number" min="1" max="90" value="30">
+            </label>
+          </div>
+          <div id="agent-context" class="usage"></div>
+          <div id="agent-range-tools" class="range-tools">
+            <div class="range-line">
+              <span id="agent-selection" class="muted">диапазон не выбран</span>
+            </div>
+            <div class="range-actions">
+              <button type="button" id="range-btn" class="chip" aria-pressed="false" disabled
+                title="Выбрать непрерывный диапазон сообщений для сжатия">Диапазон</button>
+              <button type="button" id="agent-summarize" class="primary small" disabled>Сжать выбранное</button>
+              <button type="button" id="agent-clear-selection" class="ghost small">Сброс</button>
+            </div>
+            <p class="hint left">
+              Включи «Диапазон» и отметь непрерывные сообщения — сжатие создаёт range summary.
+            </p>
+          </div>
+          <div id="agent-summaries" class="summary-list"></div>
+        </section>
+        <section class="params-section">
+          <div class="params-head">
+            <h3>Агенты</h3>
+            <span id="agent-agents-count" class="pill">0</span>
+          </div>
+          <div id="agent-agents" class="summary-list"></div>
+        </section>
+      </div>
+    `;
+  }
+
   async mount(root, context) {
     await super.mount(root, context);
     this.rail = context?.rail?.agent ?? document.querySelector("#rail-agent");
+    this.panelRoot = context?.session?.body ?? document.querySelector("#session-body");
+    this.modeLabel = document.querySelector("#agent-mode-label");
     root.innerHTML = `
-      <div class="chat-head">
-        <div class="chat-title">
-          <h2 id="chat-title">Hellen</h2>
-          <div id="chat-subtitle" class="muted">Новый разговор или выбор из списка</div>
-        </div>
-        <div class="head-actions">
-          <span id="context-pill" class="pill" hidden>контекст</span>
-          <button id="range-btn" class="chip" type="button" aria-pressed="false" disabled
-            title="Выбрать непрерывный диапазон сообщений для сжатия">Диапазон</button>
-          <button id="params-btn" class="chip" type="button" aria-pressed="true"
-            title="Параметры разговора">Параметры</button>
-        </div>
-      </div>
-      <div id="agent-approval" class="approval" hidden>
-        <div class="approval-head">
-          <span class="approval-icon" aria-hidden="true">!</span>
-          <div id="agent-approval-text" class="approval-text"></div>
-        </div>
-        <div id="agent-approval-meta" class="meta" hidden></div>
-        <div id="agent-approval-decision" class="meta" hidden></div>
-        <div class="approval-actions">
-          <button type="button" id="agent-approve" class="primary">Одобрить</button>
-        </div>
-      </div>
-      <div class="chat-body">
-        <div id="agent-messages" class="thread" aria-live="polite"></div>
-        <aside class="params" id="agent-params" aria-label="Параметры разговора">
-          <section class="params-section">
-            <div class="params-head">
-              <h3>Разговор</h3>
-              <button type="button" id="params-refresh" class="icon-btn" title="Обновить детали">⟳</button>
-            </div>
-            <div id="session-params" class="param-rows"></div>
-          </section>
-          <section class="params-section" id="session-profile-section">
-            <div class="params-head">
-              <h3>Профиль сессии</h3>
-              <span id="session-profile-source" class="pill">—</span>
-            </div>
-            <div id="session-profile-params" class="param-rows"></div>
-          </section>
-          <section class="params-section">
-            <div class="params-head"><h3>Контекст и память</h3></div>
-            <div class="field-grid">
-              <label class="field">Порог, символов
-                <input id="agent-threshold" type="number" min="100" step="100" value="12000">
-              </label>
-              <label class="field">Сжатие, %
-                <input id="agent-ratio" type="number" min="1" max="90" value="30">
-              </label>
-            </div>
-            <div id="agent-context" class="usage"></div>
-            <div id="agent-range-tools" class="range-tools">
-              <div class="range-line">
-                <span id="agent-selection" class="muted">диапазон не выбран</span>
-              </div>
-              <div class="range-actions">
-                <button type="button" id="agent-summarize" class="primary small" disabled>Сжать выбранное</button>
-                <button type="button" id="agent-clear-selection" class="ghost small">Сброс</button>
-              </div>
-              <p class="hint left">
-                Включи «Диапазон» в шапке и отметь непрерывные сообщения — сжатие создаёт range summary.
-              </p>
-            </div>
-            <div id="agent-summaries" class="summary-list"></div>
-          </section>
-          <section class="params-section">
-            <div class="params-head">
-              <h3>Агенты</h3>
-              <span id="agent-agents-count" class="pill">0</span>
-            </div>
-            <div id="agent-agents" class="summary-list"></div>
-          </section>
-        </aside>
-      </div>
+      <div id="agent-messages" class="thread" aria-live="polite"></div>
       <div id="agent-error" class="error" hidden></div>
       <div class="composer-wrap">
         <div id="agent-attachments" class="attachments" hidden></div>
         <div class="composer">
-          <label class="attach" title="Прикрепить изображение">
-            <input id="agent-file" type="file" accept="image/*" multiple disabled>
-            <span aria-hidden="true">＋</span>
-            <span class="sr-only">Прикрепить изображение</span>
-          </label>
-          <textarea id="agent-input" rows="1" disabled placeholder="Выбери разговор"></textarea>
-          <button id="agent-send" class="send" type="button" disabled aria-label="Отправить">→</button>
+          <textarea id="agent-input" rows="2" disabled placeholder="Выбери разговор"></textarea>
+          <div class="composer-footer">
+            <div class="composer-tools">
+              <label class="attach" title="Прикрепить изображение">
+                <input id="agent-file" type="file" accept="image/*" multiple disabled>
+                <span aria-hidden="true">＋</span>
+                <span class="sr-only">Прикрепить изображение</span>
+              </label>
+            </div>
+            <span id="context-pill" class="composer-stats" hidden>контекст</span>
+            <button id="agent-send" class="send" type="button" disabled aria-label="Отправить">→</button>
+          </div>
         </div>
       </div>
     `;
+    this.renderParamsPanel();
 
     this.q("#agent-approve").addEventListener("click", () => {
       void this.approveAndCreate();
@@ -782,13 +797,9 @@ export class AgentPanel extends Panel {
     this.q("#range-btn").addEventListener("click", () => {
       this.setSummarizing(!this.summarizing);
     });
-    this.q("#params-btn").addEventListener("click", () => {
-      this.toggleParams();
-    });
     this.q("#params-refresh").addEventListener("click", () => {
       void this.refreshParams();
     });
-    this.syncParamsToggle();
 
     this.renderParams();
     this.renderHead();
@@ -800,29 +811,8 @@ export class AgentPanel extends Panel {
     await this.loadAgents();
   }
 
-  /* Composer / params visibility */
+  /* Composer */
 
-  syncParamsToggle() {
-    const screen = document.querySelector("#chat-screen");
-    const button = this.q("#params-btn");
-    if (!screen || !button) return;
-    if (!screen.dataset.paramsInit) {
-      screen.dataset.paramsInit = "1";
-      const narrow =
-        typeof window.matchMedia === "function" &&
-        window.matchMedia("(max-width: 1120px)").matches;
-      screen.classList.toggle("params-closed", narrow);
-    }
-    const hidden = screen.classList.contains("params-closed");
-    button.setAttribute("aria-pressed", String(!hidden));
-  }
-
-  toggleParams() {
-    const screen = document.querySelector("#chat-screen");
-    if (!screen) return;
-    screen.classList.toggle("params-closed");
-    this.syncParamsToggle();
-  }
 
   composerPlaceholder() {
     if (this.setupOpen) return "Первое сообщение — создаст разговор и отправит";
@@ -908,7 +898,6 @@ export class AgentPanel extends Panel {
   /* Shown when mode switches back to agent */
 
   onShow() {
-    this.syncParamsToggle();
     this.focusComposer();
   }
 
@@ -1109,6 +1098,7 @@ export class AgentPanel extends Panel {
     this.renderSessions();
     this.renderHead();
     this.renderParams();
+    this.updateContext();
     this.renderThreadContent();
     this.setComposer(true);
     this.setInputValue(this.drafts.get(id) ?? "");
@@ -1126,33 +1116,18 @@ export class AgentPanel extends Panel {
   /* Chat head / params */
 
   renderHead() {
-    const title = this.q("#chat-title");
-    const subtitle = this.q("#chat-subtitle");
-    const pill = this.q("#context-pill");
-    if (!title || !subtitle) return;
+    const label = this.modeLabel ?? document.querySelector("#agent-mode-label");
+    if (!label) return;
+    let text = "Агент";
     if (this.setupOpen) {
-      title.textContent = "Новый разговор";
-      subtitle.textContent = "Параметры старта · роль и каталог уйдут в runtime";
-      if (pill) pill.hidden = true;
-      this.syncRangeButton();
-      return;
-    }
-    const session = this.session();
-    if (session) {
-      title.textContent = sessionLabel(session);
-      subtitle.textContent = [
-        session.role ?? "",
-        session.cwd ?? "",
-        timeLabel(session.created_at),
-      ]
-        .filter(Boolean)
-        .join(" · ");
-      if (pill) pill.hidden = false;
+      text = "Агент: Новый разговор";
     } else {
-      title.textContent = "Hellen";
-      subtitle.textContent = "Новый разговор или выбор из списка";
-      if (pill) pill.hidden = true;
+      const session = this.session();
+      if (session?.id) text = `Агент: ${sessionLabel(session)}`;
     }
+    label.textContent = text;
+    const tab = label.closest("[data-mode]");
+    if (tab) tab.title = text;
     this.syncRangeButton();
   }
 
@@ -1185,6 +1160,16 @@ export class AgentPanel extends Panel {
     this.renderParams();
   }
 
+  resetParamBox(box, text) {
+    if (!box) return;
+    box.replaceChildren();
+    if (!text) return;
+    const note = document.createElement("p");
+    note.className = "muted";
+    note.textContent = text;
+    box.append(note);
+  }
+
   renderParams() {
     const box = this.q("#session-params");
     if (!box) return;
@@ -1192,53 +1177,27 @@ export class AgentPanel extends Panel {
     box.replaceChildren();
     const profileBox = this.q("#session-profile-params");
     const profileSource = this.q("#session-profile-source");
-    const resetProfile = (text) => {
-      if (profileSource) profileSource.textContent = "—";
-      if (!profileBox) return;
-      profileBox.replaceChildren();
-      const note = document.createElement("p");
-      note.className = "muted";
-      note.textContent = text;
-      profileBox.append(note);
-    };
+    const modelBox = this.q("#session-model-params");
     if (this.setupOpen) {
-      const note = document.createElement("p");
-      note.className = "muted";
-      note.textContent = "Разговор ещё не создан: заполни роль и каталог в форме.";
-      box.append(note);
-      resetProfile("Профиль появится после создания разговора.");
+      this.resetParamBox(box, "Разговор ещё не создан: заполни роль и каталог в форме.");
+      if (profileSource) profileSource.textContent = "—";
+      this.resetParamBox(profileBox, "");
+      this.resetParamBox(modelBox, "");
       return;
     }
     const session = this.session();
     if (!session?.id) {
-      const note = document.createElement("p");
-      note.className = "muted";
-      note.textContent = "Разговор не выбран.";
-      box.append(note);
-      resetProfile("Разговор не выбран.");
+      this.resetParamBox(box, "Разговор не выбран.");
+      if (profileSource) profileSource.textContent = "—";
+      this.resetParamBox(profileBox, "");
+      this.resetParamBox(modelBox, "");
       return;
     }
     const role = this.roleFor(session);
-    const modelMetadata = findModelMetadata(this.capabilities, role);
     const dl = document.createElement("dl");
     dl.className = "param-rows";
     dl.append(
       this.paramRow("Роль", session.role || "—"),
-      this.paramRow("Модель", role?.model || "—"),
-    );
-    if (role?.model) {
-      dl.append(
-        this.paramRow(
-          "Vision",
-          modelMetadata ? (modelMetadata.vision ? "да" : "нет") : "—",
-        ),
-        this.paramRow("Tools модели", formatModelTools(modelMetadata?.tools)),
-      );
-      if (modelMetadata?.provider_id) {
-        dl.append(this.paramRow("Провайдер модели", modelMetadata.provider_id));
-      }
-    }
-    dl.append(
       this.paramRow("Каталог", session.cwd || "—"),
       this.paramRow("Проект", session.project || "—"),
       this.paramRow("Контекст", contextModeLabel(session.context_mode)),
@@ -1246,7 +1205,28 @@ export class AgentPanel extends Panel {
       this.paramRow("ID", session.id, true),
     );
     box.append(dl);
+    this.renderModelParams(role);
     this.renderProfileParams(session, role);
+  }
+
+  renderModelParams(role) {
+    const box = this.q("#session-model-params");
+    if (!box) return;
+    box.replaceChildren();
+    const modelMetadata = findModelMetadata(this.capabilities, role);
+    const dl = document.createElement("dl");
+    dl.className = "param-rows";
+    dl.append(this.paramRow("Модель", role?.model || "—"));
+    if (role?.model) {
+      dl.append(
+        this.paramRow("Vision", modelMetadata ? (modelMetadata.vision ? "да" : "нет") : "—"),
+        this.paramRow("Tools модели", formatModelTools(modelMetadata?.tools)),
+      );
+      if (modelMetadata?.provider_id) {
+        dl.append(this.paramRow("Провайдер модели", modelMetadata.provider_id));
+      }
+    }
+    box.append(dl);
   }
 
   renderProfileParams(session, role) {
@@ -1458,6 +1438,7 @@ export class AgentPanel extends Panel {
     this.renderHead();
     this.renderThreadContent();
     this.renderParams();
+    this.updateContext();
     this.setComposer(true, "Первое сообщение — создаст разговор и отправит");
     this.setInputValue(this.setupDraft);
     this.focusComposer();
@@ -1471,6 +1452,7 @@ export class AgentPanel extends Panel {
     this.renderSessions();
     this.renderHead();
     this.renderParams();
+    this.updateContext();
     this.renderThreadContent();
     if (this.current) {
       this.setComposer(true);
@@ -1862,11 +1844,15 @@ export class AgentPanel extends Panel {
     }
     const pill = this.q("#context-pill");
     if (pill) {
+      const active = Boolean(this.current) && !this.setupOpen;
+      pill.hidden = !active;
       pill.classList.toggle("warn", over);
-      pill.textContent = `контекст · ${formatContextChars(chars)}`;
-      pill.title = over
-        ? `текст линии: ${chars} символов, порог ${this.threshold} превышен`
-        : `текст линии: ${chars} символов`;
+      pill.textContent = active ? `контекст · ${formatContextChars(chars)}` : "";
+      pill.title = active
+        ? over
+          ? `текст линии: ${chars} символов, порог ${this.threshold} превышен`
+          : `текст линии: ${chars} символов`
+        : "";
     }
   }
 

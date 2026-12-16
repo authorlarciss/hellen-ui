@@ -78,6 +78,9 @@ function setMode(mode) {
     const rail = document.getElementById(id);
     if (rail) rail.hidden = name !== mode;
   }
+  /* В не-agent режимах колонка параметров и composer скрыты, а main
+     и шапка занимают col2+col3 (см. body:not(.agent-mode) в style.css). */
+  document.body.classList.toggle("agent-mode", mode === "agent");
   for (const button of document.querySelectorAll("[data-mode]")) {
     const active = button.dataset.mode === mode;
     button.classList.toggle("active", active);
@@ -104,6 +107,10 @@ const context = {
     agent: document.querySelector("#rail-agent"),
     archive: document.querySelector("#rail-archive"),
     editor: document.querySelector("#rail-editor"),
+  },
+  /* Правая колонка «Параметры» — отдельный столбец оболочки. */
+  session: {
+    body: document.querySelector("#session-body"),
   },
   onOpenSession: (entity) => {
     if (!isSessionKind(entity?.kind)) return;

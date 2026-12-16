@@ -19,6 +19,7 @@ import {
   updateRole,
 } from "../../hellen_ui/static/api.js";
 import {
+  capabilityLabel,
   contextModeLabel,
   effectiveSessionProfile,
   entityKindLabel,
@@ -502,4 +503,14 @@ test("model metadata lookup exposes vision and tools metadata", () => {
   assert.equal(formatModelTools(http.tools), "включены");
   assert.equal(findModelMetadata(capabilities, { model: "missing" }), null);
   assert.equal(formatModelTools(undefined), "—");
+});
+
+test("capabilityLabel renders readable labels for runtime capability objects", () => {
+  assert.equal(capabilityLabel("chat"), "chat");
+  assert.equal(capabilityLabel({ name: "echo" }), "echo");
+  assert.equal(capabilityLabel({ key: "qwen2.5-coder", provider_id: "local" }), "qwen2.5-coder");
+  assert.equal(capabilityLabel({ model: "qwen2.5" }), "qwen2.5");
+  assert.equal(capabilityLabel({ command: "hellen-agent" }), "hellen-agent");
+  assert.equal(capabilityLabel({ anything: 1 }), "");
+  assert.equal(capabilityLabel(null), "");
 });

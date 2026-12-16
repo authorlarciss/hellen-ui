@@ -51,7 +51,77 @@ def test_three_mode_shell_matrix() -> None:
     # дизайн-система: токены и сетка матрицы
     assert "--rail-w" in css and "--params-w" in css
     assert ".brandcell" in css and ".mode-header" in css
-    assert ".chat-body" in css and ".params" in css
+    assert ".session-panel" in css and ".params" in css
+
+
+def test_prototype_shell_matrix() -> None:
+    index = read("index.html")
+    css = read("style.css")
+    app = read("app.js")
+    panels = read("panels.js")
+
+    # 3 колонки: rail | main | session-panel; 3 ряда: header / content / settings
+    assert "grid-template-columns: var(--rail-w) minmax(0, 1fr) var(--params-w);" in css
+    assert "grid-template-rows: var(--header-h) minmax(0, 1fr) auto;" in css
+    assert ".brandcell {" in css and "grid-area: 1 / 1 / 2 / 2;" in css
+    assert "grid-area: 1 / 2 / 2 / 3;" in css
+    assert "grid-template-columns: repeat(3, minmax(0, 1fr));" in css
+    assert "grid-area: 2 / 2 / 4 / 3;" in css
+    assert "grid-area: 1 / 3 / 4 / 4;" in css
+    assert "grid-area: 2 / 1 / 3 / 2;" in css
+    assert "grid-area: 3 / 1 / 4 / 2;" in css
+
+    # разметка: brandcell, 3 вкладки, session-panel отдельным столбцом, settings-cell
+    assert '<body class="agent-mode">' in index
+    assert 'id="agent-mode-label"' in index
+    assert 'id="session-panel"' in index
+    assert 'class="session-head"' in index
+    assert "<h3>Параметры</h3>" in index
+    assert 'id="session-body"' in index
+    assert 'class="settings-cell"' in index
+    assert index.index("</main>") < index.index('id="session-panel"')
+    assert index.index('id="session-panel"') < index.index('class="settings-cell"')
+    assert index.index('id="settings-link"') > index.index('class="settings-cell"')
+    assert index.index('id="status"') > index.index('class="settings-cell"')
+    # настройки больше не в шапке
+    assert 'class="mode-side"' not in index
+    assert 'class="mode-tabs"' not in index
+    # chat-head и переключатель параметров убраны
+    assert "chat-head" not in index
+    assert "chat-head" not in panels
+    assert "params-btn" not in panels
+    assert "params-closed" not in panels and "params-closed" not in css
+    assert "chat-body" not in css and "chat-body" not in panels
+
+    # не-agent режимы: session-panel/composer скрыты, header и main на col2+col3
+    assert "body:not(.agent-mode) .mode-header { grid-area: 1 / 2 / 2 / 4; }" in css
+    assert "body:not(.agent-mode) .main { grid-area: 2 / 2 / 4 / 4; }" in css
+    assert "body:not(.agent-mode) .session-panel," in css
+    assert "body:not(.agent-mode) .composer-wrap { display: none; }" in css
+    assert 'document.body.classList.toggle("agent-mode", mode === "agent")' in app
+
+    # заголовок чата — динамический title вкладки режима
+    assert "renderHead" in panels and "#agent-mode-label" in panels
+    assert "Агент: " in panels
+    # все params-секции на месте: profile / profile-session / model / context / agents / approval
+    for section in (
+        'id="session-profile-section"',
+        'id="session-profile-params"',
+        'id="session-model-section"',
+        'id="session-model-params"',
+        'id="agent-context"',
+        'id="agent-agents"',
+        'id="agent-approval"',
+        "Контекст и память",
+        "Профиль сессии",
+        "Модель",
+    ):
+        assert section in panels
+    # сессии примонтированы к колонке параметров, а не внутрь чата
+    assert "panelRoot" in panels
+    assert 'document.querySelector("#session-body")' in panels
+    assert "session: {" in app
+    assert "body:not(.agent-mode) .session-panel," in css
 
 
 def test_no_fake_window_chrome() -> None:
@@ -265,15 +335,18 @@ def test_stage_a_shell_wiring() -> None:
     panels = read("panels.js")
     app = read("app.js")
     assert "export class SettingsPanel extends Panel" in panels
-    # чат: параметры справа, диапазон и composer
+    # чат: параметры в отдельной правой колонке, диапазон в ней же, composer в ленте
     for marker in (
         'id="agent-params"',
-        'id="params-btn"',
+        'id="session-params"',
+        'id="session-model-params"',
+        'id="agent-approval"',
         'id="range-btn"',
         'id="context-pill"',
         'id="agent-messages"',
-        'id="session-params"',
         'id="agent-agents"',
+        "composer-footer",
+        "composer-stats",
     ):
         assert marker in panels
     # форма нового разговора в ленте: реальные поля + честные placeholder-поля

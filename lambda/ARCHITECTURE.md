@@ -53,10 +53,14 @@
 ## Фронтенд
 
 - Нативные ES-модули, без сборщика и зависимостей.
-- Оболочка (`app.js`) — три режима (`agent` / `archive` / `editor`) и
-  настройки вне режимов; матрица `brand | modes`, per-mode рейл,
-  переключение экранов `#chat-screen`, `#archive-screen`,
-  `#editor-screen`, `#settings-screen`; статус runtime в шапке.
+- Оболочка (`app.js`) — матрица как в `design/prototype`: три колонки
+  `rail | main | session-panel` и три ряда; `brandcell` слева сверху;
+  `mode-header` — три равные вкладки (первая — динамический заголовок
+  «Агент: <разговор>»); нижняя левая ячейка `settings-cell` —
+  «Настройки» и статус runtime. `setMode` переключает экраны
+  `#chat-screen`, `#archive-screen`, `#editor-screen`, `#settings-screen`
+  и класс `body.agent-mode`; в не-agent режимах `session-panel` и
+  `composer-wrap` скрыты, шапка и `main` занимают col2+col3.
 - `Panel` — контракт: `mount(root, context)`, `destroy()`. Три панели:
   `AgentPanel`, `ArchivePanel`, `SettingsPanel`.
 - `AgentPanel`: рейл разговоров (`listAgentSessions`), форма нового
@@ -65,8 +69,11 @@
   выбор непрерывного диапазона и range summary, порог контекста
   (уведомление, без автосжатия), потоковая отправка
   (`streamAgentMessage`), tool steps и превью blob-изображений,
-  вложения, правая панель параметров, список агентов
-  (`GET /agents` + runtime-события). Черновики — per chat в памяти.
+  вложения, список агентов (`GET /agents` + runtime-события). Черновики —
+  per chat в памяти. Свою колонку параметров панель рендерит в
+  `#session-body` (`context.session.body`): Разговор, Профиль сессии,
+  Модель, Контекст и память, Агенты и approval-карточка; заголовок
+  вкладки режима обновляет `renderHead` через `#agent-mode-label`.
 - `ArchivePanel`: фильтры `kind`/`text`/`limit` в рейле (состояние в
   query string), карточки, инспектор с фасетами; «Открыть чат» — только
   для `kind=session`.

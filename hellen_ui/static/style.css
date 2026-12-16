@@ -42,10 +42,11 @@
   --shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
   --shadow-soft: 0 6px 18px rgba(0, 0, 0, 0.28);
 
-  /* сетка */
-  --rail-w: 224px;
-  --params-w: 348px;
+  /* сетка: rail | main | session-panel (как в design/prototype) */
+  --rail-w: 256px;
+  --params-w: clamp(260px, 19vw, 320px);
   --header-h: 58px;
+  --measure: 880px;
 
   --font: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: ui-monospace, "JetBrains Mono", SFMono-Regular, Menlo, monospace;
@@ -74,6 +75,11 @@ button:disabled, input:disabled, select:disabled, textarea:disabled {
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 svg { display: block; }
 
+/* Ширина ленты растёт на широких окнах — как в прототипе. */
+@media (min-width: 1500px) { :root { --measure: 1060px; } }
+@media (min-width: 1900px) { :root { --measure: 1200px; } }
+@media (min-width: 2300px) { :root { --measure: 1340px; } }
+
 .sr-only {
   position: absolute;
   width: 1px; height: 1px;
@@ -84,19 +90,18 @@ svg { display: block; }
   border: 0;
 }
 
-/* ── App matrix ─────────────────────────────────────────────────────── */
+/* ── App matrix: rail | main | session-panel ────────────────────────── */
 
 .app {
   display: grid;
-  grid-template-columns: var(--rail-w) minmax(0, 1fr);
-  grid-template-rows: var(--header-h) minmax(0, 1fr);
+  grid-template-columns: var(--rail-w) minmax(0, 1fr) var(--params-w);
+  grid-template-rows: var(--header-h) minmax(0, 1fr) auto;
   height: 100vh;
   overflow: hidden;
 }
 
 .brandcell {
-  grid-column: 1;
-  grid-row: 1;
+  grid-area: 1 / 1 / 2 / 2;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -122,71 +127,54 @@ svg { display: block; }
   box-shadow: 0 4px 14px rgba(116, 185, 255, 0.25);
 }
 
+/* Режимы живут над колонкой чата: 3 равные вкладки. */
 .mode-header {
-  grid-column: 2;
-  grid-row: 1;
-  display: flex;
-  align-items: stretch;
-  gap: 16px;
-  padding: 0 16px 0 6px;
+  grid-area: 1 / 2 / 2 / 3;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   background: var(--bg-3);
   border-bottom: 1px solid var(--line);
   min-width: 0;
 }
-.mode-tabs {
-  display: flex;
-  align-items: stretch;
-  gap: 2px;
-  min-width: 0;
-}
-.mode-tabs button {
-  position: relative;
+.mode-header button {
   border: 0;
   border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--muted);
-  padding: 0 22px;
   font-size: 13px;
   letter-spacing: 0.01em;
+  padding: 0 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   transition: color 0.12s ease, background 0.12s ease;
 }
-.mode-tabs button:hover { color: var(--text); background: var(--panel); }
-.mode-tabs button.active {
+.mode-header button:hover { color: var(--text); background: var(--panel); }
+.mode-header button.active {
   color: var(--accent);
   border-bottom-color: var(--accent);
-  background: linear-gradient(180deg, rgba(18, 32, 49, 0) 0%, #0d1721 100%);
+  background: #0d1721;
 }
-.mode-side {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
+
+/* Статус runtime — сноска в нижней левой ячейке рядом с «Настройками». */
 .status {
+  min-width: 0;
+  max-width: 100%;
   color: var(--muted);
   font-size: 11px;
-  padding: 4px 10px;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--pill);
-  background: var(--panel);
-  max-width: 46ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.status[data-tone="ok"] { color: var(--good); border-color: var(--good-line); }
-.status[data-tone="bad"] { color: var(--bad); border-color: var(--bad-line); background: var(--bad-soft); }
-.status[data-tone="warn"] { color: var(--warn); border-color: var(--warn-line); }
+.status[data-tone="ok"] { color: var(--good); }
+.status[data-tone="bad"] { color: var(--bad); }
+.status[data-tone="warn"] { color: var(--warn); }
 
 /* ── Rail ───────────────────────────────────────────────────────────── */
 
 .rail {
-  grid-column: 1;
-  grid-row: 2;
+  grid-area: 2 / 1 / 3 / 2;
   min-height: 0;
-  height: 100%;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -231,12 +219,32 @@ svg { display: block; }
   border-radius: var(--radius-sm);
   padding: 9px;
 }
-.rail-footer {
-  flex: 0 0 auto;
-  border-top: 1px solid var(--line-soft);
-  padding-top: 10px;
+/* Нижняя левая ячейка: только «Настройки» и статус runtime. */
+.settings-cell {
+  grid-area: 3 / 1 / 4 / 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1px;
+  min-width: 0;
+  padding: 6px 16px;
+  background: var(--bg-2);
+  border-right: 1px solid var(--line);
+  border-top: 1px solid var(--line);
 }
-.rail-hint { color: var(--faint); font-size: 10px; }
+.settings-cell button {
+  flex: 0 0 auto;
+  line-height: 1.35;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  padding: 4px 0;
+}
+.settings-cell button:hover { color: var(--text); }
+.settings-cell button.active { color: var(--accent); }
 
 .new-chat {
   flex: 0 0 auto;
@@ -313,8 +321,7 @@ svg { display: block; }
 /* ── Main / screens ─────────────────────────────────────────────────── */
 
 .main {
-  grid-column: 2;
-  grid-row: 2;
+  grid-area: 2 / 2 / 4 / 3;
   min-width: 0;
   min-height: 0;
   height: 100%;
@@ -345,6 +352,11 @@ svg { display: block; }
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+.agent-panel > .error {
+  margin: 8px 24px;
+  margin-right: max(24px, calc(100% - var(--measure) - 24px));
+}
+.archive-panel > .error, .settings-panel .error, .session-body .error { margin: 0; }
 .notice {
   border: 1px dashed var(--line);
   border-radius: var(--radius-sm);
@@ -467,9 +479,9 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .badge.writable { color: var(--warn); border-color: var(--warn-line); }
 .badge.runtime { color: var(--warn); border-color: var(--warn-line); }
 
-/* ── Chat screen ────────────────────────────────────────────────────── */
+/* ── Chat screen: лента + composer; заголовок живёт в mode-tab ───────── */
 
-.chat-screen { position: relative; }
+.chat-screen { min-height: 0; }
 .agent-panel {
   flex: 1 1 auto;
   min-height: 0;
@@ -477,52 +489,16 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
   flex-direction: column;
 }
 
-.chat-head {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 12px 22px;
-  background: #0b0e12;
-  border-bottom: 1px solid var(--line);
-}
-.chat-title { min-width: 0; }
-.chat-title h2 {
-  margin: 0 0 3px;
-  font-size: 17px;
-  letter-spacing: -0.01em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.chat-title .muted { font-size: 11px; }
-.head-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 7px;
-  flex: 0 0 auto;
-}
-
-.chat-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--params-w);
-}
-.chat-screen.params-closed .chat-body { grid-template-columns: minmax(0, 1fr); }
-.chat-screen.params-closed .params { display: none; }
-
 .thread {
+  flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
   overflow: auto;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 18px 22px 12px;
+  padding: 18px 24px 12px;
+  padding-right: max(24px, calc(100% - var(--measure) - 24px));
   scroll-behavior: smooth;
 }
 
@@ -534,10 +510,14 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
   border-radius: 13px;
   padding: 11px 14px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 7px;
   position: relative;
   flex: 0 0 auto;
+  min-width: 0;
 }
+/* Длинные выводы инструментов не должны раздувать грид-трек на узких окнах. */
+.thread > *, .message > *, .tool-steps > *, .tool-step > * { min-width: 0; }
 .message.user { border-left: 3px solid var(--accent); background: #131c27; }
 .message.agent { border-left: 3px solid var(--good); }
 .message.tool { border-left: 3px solid var(--warn); }
@@ -615,20 +595,27 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .turn-meta > summary:hover { color: var(--muted); }
 .turn-meta .meta { margin-top: 3px; }
 
-.tool-steps { display: grid; gap: 5px; }
+.tool-steps { min-width: 0; }
+/* В Firefox содержимое <details> живёт в ::details-content; не даём ему
+   раздувать строку min-content длинными выводами инструментов. */
+.tool-steps::details-content { min-width: 0; }
 .tool-steps > summary {
   cursor: pointer;
   color: var(--muted);
   font-size: 11px;
   width: fit-content;
 }
+.tool-steps[open] > summary { margin-bottom: 5px; }
+.tool-step + .tool-step { margin-top: 5px; }
 .tool-step {
   border-left: 2px solid var(--warn);
   padding: 6px 9px;
   background: #171d24;
   border-radius: 7px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 5px;
+  min-width: 0;
 }
 .tool-step.failed { border-left-color: var(--bad); }
 .tool-step .message-text { font-size: 12px; color: #cbd6e4; }
@@ -761,94 +748,119 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .setup-hints .chip { font-size: 10px; }
 .setup-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
-/* ── Approval ───────────────────────────────────────────────────────── */
+/* ── Approval (карточка в колонке «Параметры») ──────────────────────── */
 
 .approval {
-  flex: 0 0 auto;
-  margin: 12px 22px 0;
   border: 1px solid var(--warn-line);
   border-left: 3px solid var(--warn);
   background: #1c1810;
   border-radius: var(--radius);
-  padding: 12px 14px;
+  padding: 10px 12px;
   display: grid;
   gap: 8px;
-  box-shadow: var(--shadow-soft);
 }
-.approval-head { display: flex; align-items: center; gap: 9px; }
+.approval-head { display: flex; align-items: flex-start; gap: 8px; }
 .approval-icon {
-  width: 22px; height: 22px;
+  width: 20px; height: 20px;
   border-radius: 50%;
   display: grid;
   place-items: center;
   background: var(--warn);
   color: #221a06;
   font-weight: 900;
-  font-size: 12px;
+  font-size: 11px;
   flex: 0 0 auto;
 }
-.approval-text { font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
+.approval-text { font-size: 12.5px; font-weight: 650; overflow-wrap: anywhere; }
 .approval-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.approval .meta { font-size: 10.5px; }
 
-/* ── Params panel ───────────────────────────────────────────────────── */
+/* ── Session panel: отдельный правый столбец на всю высоту ──────────── */
 
-.params {
-  min-height: 0;
-  overflow: auto;
+.session-panel {
+  grid-area: 1 / 3 / 4 / 4;
   display: flex;
   flex-direction: column;
-  gap: 0;
-  background: #0b0f14;
+  min-height: 0;
+  min-width: 0;
+  background: var(--panel);
   border-left: 1px solid var(--line);
 }
-.params-section {
-  padding: 16px 16px 14px;
-  border-bottom: 1px solid var(--line-soft);
-  display: grid;
-  gap: 10px;
+.session-head {
+  flex: 0 0 auto;
+  height: var(--header-h);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line);
 }
+.session-head h3 { margin: 0; font-size: 16px; letter-spacing: -0.01em; }
+.session-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 14px 16px;
+}
+
+.params { display: flex; flex-direction: column; gap: 14px; }
+.params-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.params-section:last-child { border-bottom: 0; padding-bottom: 0; }
+.params.is-setup .chat-only { display: none; }
 .params-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-height: 22px;
 }
 .params-head h3 {
+  flex: 1 1 auto;
   margin: 0;
+  text-align: center;
   font-size: 11px;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--muted);
   font-weight: 700;
 }
-.param-rows { display: grid; gap: 7px; }
+.params-head .pill, .params-head .icon-btn { flex: 0 0 auto; }
+.params-head .pill { padding: 2px 8px; font-size: 10px; }
+.param-rows { display: grid; gap: 6px; }
 .profile-rows { gap: 6px; }
 .pill[data-source="legacy"] { color: var(--warn); border-color: var(--warn-line); background: #1b170e; }
 .pill[data-source="profile"] { color: var(--good); border-color: var(--good-line); }
 .param-row {
   display: grid;
-  grid-template-columns: 112px minmax(0, 1fr);
+  grid-template-columns: 96px minmax(0, 1fr);
   gap: 8px;
   align-items: baseline;
   font-size: 12px;
+  min-height: 22px;
 }
 .param-row dt { color: var(--faint); font-size: 11px; }
-.param-row dd { margin: 0; overflow-wrap: anywhere; }
+.param-row dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
 .param-row code, .mono { font-family: var(--mono); font-size: 11px; color: var(--muted); }
-.params.is-setup .params-section:nth-child(2) { display: none; }
+.params p { margin: 0; font-size: 12px; }
 .usage {
   font-size: 11px;
   color: var(--muted);
   border: 1px solid var(--line-soft);
   border-radius: var(--radius-sm);
-  padding: 8px 10px;
-  background: var(--panel);
+  padding: 7px 9px;
+  background: #10161d;
   overflow-wrap: anywhere;
 }
 .usage.warn { color: var(--warn); border-color: var(--warn-line); background: #1b170e; }
 .range-tools { display: grid; gap: 8px; }
 .range-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.range-actions { display: flex; gap: 7px; flex-wrap: wrap; }
+.range-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .summary-list { display: grid; gap: 8px; }
 .summary-card {
   border: 1px solid var(--accent-line);
@@ -862,25 +874,27 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .summary-card p { margin: 0; font-size: 12px; color: var(--text); overflow-wrap: anywhere; }
 .summary-card span { font-size: 10px; color: var(--muted); }
 
-/* ── Composer ───────────────────────────────────────────────────────── */
+/* ── Composer: в колонке чата, шириной с сообщения ──────────────────── */
 
 .composer-wrap {
   flex: 0 0 auto;
-  padding: 8px 22px 16px;
-  background: linear-gradient(180deg, rgba(13, 16, 20, 0) 0%, var(--bg) 34%);
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
+  min-width: 0;
+  padding: 4px 24px 16px;
+  padding-right: max(24px, calc(100% - var(--measure) - 24px));
+  background: linear-gradient(180deg, rgba(13, 16, 20, 0) 0%, var(--bg) 30%);
 }
 .composer-wrap .attachments { padding: 0 2px; }
 .composer {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) 42px;
-  align-items: end;
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 15px;
-  padding: 7px 8px 7px 7px;
+  border-radius: 13px;
+  padding: 6px 8px 6px;
   transition: border-color 0.12s ease, box-shadow 0.12s ease;
 }
 .composer:focus-within {
@@ -892,36 +906,56 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
   resize: none;
   background: transparent;
   border: 0;
-  padding: 9px 6px;
-  min-height: 40px;
+  padding: 6px 6px 2px;
+  min-height: 46px;
   max-height: 200px;
   font-size: 13.5px;
   line-height: 1.45;
   box-shadow: none;
 }
 .composer textarea:focus { box-shadow: none; border: 0; }
+.composer-footer {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+.composer-tools { grid-column: 1; display: flex; align-items: center; gap: 4px; }
+.composer-stats {
+  grid-column: 2;
+  text-align: center;
+  color: var(--faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-stats.warn { color: var(--warn); }
 .attach {
-  width: 38px; height: 38px;
+  width: 30px; height: 30px;
   display: grid;
   place-items: center;
   border: 1px solid var(--line);
-  border-radius: 11px;
+  border-radius: 9px;
   background: var(--panel-2);
   color: var(--muted);
   cursor: pointer;
-  font-size: 17px;
+  font-size: 15px;
   line-height: 1;
 }
 .attach:hover { border-color: var(--accent-line); color: var(--accent); }
 .attach input { display: none; }
 .attach.disabled { opacity: 0.45; cursor: not-allowed; }
 .send {
-  width: 42px; height: 38px;
+  grid-column: 3;
+  justify-self: end;
+  width: 32px; height: 30px;
   background: var(--accent);
   color: var(--accent-ink);
   border: 0;
-  border-radius: 11px;
-  font-size: 19px;
+  border-radius: 9px;
+  font-size: 16px;
   font-weight: 800;
   line-height: 1;
 }
@@ -1104,32 +1138,27 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .toast[data-tone="bad"] { background: var(--bad-soft); border-color: var(--bad-line); color: #ffd9d6; }
 .toast[data-tone="ok"] { border-color: var(--good-line); }
 
-/* ── Responsive ─────────────────────────────────────────────────────── */
+/* ── Non-agent modes: без колонки параметров и composer ─────────────── */
 
-@media (max-width: 1120px) {
-  .chat-body { grid-template-columns: minmax(0, 1fr); }
-  .params {
-    position: absolute;
-    inset: 0 0 0 auto;
-    width: min(360px, 94%);
-    z-index: 7;
-    box-shadow: var(--shadow);
-  }
-  .chat-screen.params-closed .params { display: none; }
-}
+body:not(.agent-mode) .mode-header { grid-area: 1 / 2 / 2 / 4; }
+body:not(.agent-mode) .main { grid-area: 2 / 2 / 4 / 4; }
+body:not(.agent-mode) .session-panel,
+body:not(.agent-mode) .composer-wrap { display: none; }
 
-@media (max-width: 900px) {
-  .app { grid-template-columns: 1fr; }
+/* ── Узкие окна: прячем рейл, но не колонку параметров ──────────────── */
+
+@media (max-width: 760px) {
+  .app { grid-template-columns: minmax(0, 1fr) var(--params-w); }
   .brandcell { display: none; }
-  .mode-header { grid-column: 1; padding-left: 4px; }
-  .mode-tabs button { padding: 0 14px; }
-  .status { display: none; }
+  .mode-header { grid-area: 1 / 1 / 2 / 3; }
   .rail { display: none; }
-  .main { grid-column: 1; }
-  .thread { padding: 14px 14px 8px; }
-  .composer-wrap { padding: 8px 12px 12px; }
-  .chat-head { padding: 10px 14px; }
-  .approval { margin: 10px 14px 0; }
+  .settings-cell { display: none; }
+  .main { grid-area: 2 / 1 / 4 / 2; }
+  .session-panel { grid-area: 1 / 2 / 4 / 4; }
+  body:not(.agent-mode) .main { grid-area: 2 / 1 / 4 / 3; }
+  body:not(.agent-mode) .mode-header { grid-area: 1 / 1 / 2 / 3; }
+  .thread, .composer-wrap { padding-left: 16px; padding-right: 16px; }
+  body:not(.agent-mode) .thread { padding-right: 16px; }
   .field-grid, .setup-grid { grid-template-columns: 1fr; }
   .archive-body.has-inspector { grid-template-columns: 1fr; }
   .inspector { position: static; }

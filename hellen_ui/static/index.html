@@ -7,23 +7,19 @@
   <title>Hellen</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
-<body>
+<body class="agent-mode">
   <div class="app">
     <div class="brandcell">
       <div class="logo-small" aria-hidden="true">H</div>
       <span class="brand-name">Hellen</span>
     </div>
 
-    <header class="mode-header" aria-label="Режимы">
-      <nav class="mode-tabs" role="tablist" aria-label="Режимы продукта">
-        <button type="button" role="tab" data-mode="agent" class="active" aria-selected="true">Агенты</button>
-        <button type="button" role="tab" data-mode="archive" aria-selected="false">Архив</button>
-        <button type="button" role="tab" data-mode="editor" aria-selected="false">Редактор</button>
-      </nav>
-      <div class="mode-side">
-        <span id="status" class="status" role="status" aria-live="polite" title="состояние runtime">подключаюсь к runtime…</span>
-        <button type="button" id="settings-link" class="ghost small" aria-pressed="false">Настройки</button>
-      </div>
+    <header class="mode-header" role="tablist" aria-label="Режимы">
+      <button type="button" role="tab" data-mode="agent" class="active" aria-selected="true">
+        <span id="agent-mode-label">Агент</span>
+      </button>
+      <button type="button" role="tab" data-mode="archive" aria-selected="false">Архив</button>
+      <button type="button" role="tab" data-mode="editor" aria-selected="false">Редактор</button>
     </header>
 
     <aside class="rail" aria-label="Навигация режима">
@@ -38,9 +34,6 @@
         <div class="rail-note">Файлы появятся после выбора рабочей директории.</div>
         <div class="rail-label">Заметки</div>
         <div class="rail-note">Заметки коллекций — следующий этап.</div>
-      </div>
-      <div class="rail-footer">
-        <span class="rail-hint">Один composer · только в разговоре</span>
       </div>
     </aside>
 
@@ -80,6 +73,18 @@
         <div id="settings-panel" class="settings-panel"></div>
       </section>
     </main>
+
+    <aside id="session-panel" class="session-panel" aria-label="Параметры разговора">
+      <div class="session-head">
+        <h3>Параметры</h3>
+      </div>
+      <div id="session-body" class="session-body"></div>
+    </aside>
+
+    <div class="settings-cell">
+      <button id="settings-link" type="button" aria-pressed="false">Настройки</button>
+      <span id="status" class="status" role="status" aria-live="polite" title="состояние runtime">подключаюсь к runtime…</span>
+    </div>
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
