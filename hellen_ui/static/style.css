@@ -15,6 +15,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 
 body {
   margin: 0;
@@ -221,6 +222,12 @@ button:disabled, textarea:disabled { opacity: 0.55; cursor: not-allowed; }
 .message.tool.failed { border-left-color: var(--bad); }
 .tool-steps { display: grid; gap: 0.25rem; margin-top: 0.4rem; }
 .tool-step { border-left: 2px solid var(--warn); padding: 0.25rem 0.4rem; background: #171d24; border-radius: 6px; }
+.tool-step.failed { border-left-color: var(--bad); }
+.tool-images { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.4rem; }
+.tool-image { margin: 0; border: 1px solid var(--line); border-radius: 8px; padding: 0.25rem; background: #171d24; max-width: 170px; }
+.tool-image img { display: block; max-width: 150px; max-height: 110px; border-radius: 5px; object-fit: contain; }
+.tool-image figcaption { margin-top: 0.2rem; color: var(--muted); font-size: 0.68rem; overflow-wrap: anywhere; }
+.tool-image.failed { border-color: var(--bad); }
 .message-text { margin-top: 0.25rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .attachments { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
 .attachment { margin: 0; border: 1px solid var(--line); border-radius: 8px; padding: 0.3rem; background: #171d24; max-width: 180px; }

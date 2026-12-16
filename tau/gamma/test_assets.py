@@ -145,6 +145,12 @@ def test_line_and_range_summary_controls() -> None:
     assert "clearAttachments" in panels
     assert "attachments" in api and "attachments" in panels
     assert "blob_too_large" in panels
+    assert "extractImageRefs" in panels
+    assert "imageRefsElement" in panels
+    assert "appendImageRefs" in panels
+    assert "tool-images" in panels
+    assert "blob://" in panels
+    assert "message.tool_result" in api
     assert "archivePanel.handleRuntimeEvent" in read("app.js")
 
 

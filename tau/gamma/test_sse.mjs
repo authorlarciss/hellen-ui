@@ -18,6 +18,7 @@ import {
   uploadBlob,
   updateRole,
 } from "../../hellen_ui/static/api.js";
+import { extractImageRefs } from "../../hellen_ui/static/panels.js";
 
 class FakeEventSource {
   static instances = [];
@@ -361,4 +362,30 @@ test("blob upload and message attachments payload", async () => {
   } finally {
     globalThis.fetch = previousFetch;
   }
+});
+
+
+test("extractImageRefs finds blob_ref/sha256/uri in object and JSON string results", () => {
+  const sha = "b".repeat(64);
+  const objectResult = {
+    blob_ref: { sha256: sha, media_type: "image/png", size: 12 },
+    uri: `blob://${sha}`,
+    nested: [{ sha256: "c".repeat(64), media_type: "image/jpeg", size: 3 }],
+  };
+  const refs = extractImageRefs(objectResult);
+  assert.deepEqual(refs, [
+    { sha256: sha, media_type: "image/png", size: 12 },
+    { sha256: "c".repeat(64), media_type: "image/jpeg", size: 3 },
+  ]);
+
+  const fromString = extractImageRefs(
+    JSON.stringify({ sha256: sha, media_type: "image/webp", size: 5 }),
+  );
+  assert.deepEqual(fromString, [{ sha256: sha, media_type: "image/webp", size: 5 }]);
+
+  const fromUri = extractImageRefs({ uri: `blob://${sha}` });
+  assert.deepEqual(fromUri, [{ sha256: sha, media_type: "image/*", size: null }]);
+
+  assert.deepEqual(extractImageRefs({ media_type: "text/plain", sha256: sha }), []);
+  assert.deepEqual(extractImageRefs({ data_base64: "aGk=" }), []);
 });

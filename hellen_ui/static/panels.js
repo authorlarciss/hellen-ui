@@ -84,6 +84,82 @@ function formatToolValue(value) {
   }
 }
 
+export function extractImageRefs(value) {
+  const found = new Map();
+  const seen = new Set();
+  const add = (ref) => {
+    if (!ref?.sha256 || seenRef(ref.sha256)) return;
+    found.set(ref.sha256, ref);
+  };
+  const seenSha = new Set();
+  const seenRef = (sha) => {
+    if (seenSha.has(sha)) return true;
+    seenSha.add(sha);
+    return false;
+  };
+  const visit = (node, depth = 0) => {
+    if (node === null || node === undefined || depth > 8) return;
+    if (typeof node === "string") {
+      const text = node.trim();
+      if (!text) return;
+      if (text.startsWith("blob://")) {
+        const sha = text.slice("blob://".length).split(/[/?#]/)[0];
+        if (sha) add({ sha256: sha, media_type: "image/*", size: null });
+        return;
+      }
+      if (
+        (text.startsWith("{") && text.endsWith("}")) ||
+        (text.startsWith("[") && text.endsWith("]"))
+      ) {
+        try {
+          visit(JSON.parse(text), depth + 1);
+        } catch {
+          // plain text output is not image metadata
+        }
+      }
+      return;
+    }
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item, depth + 1);
+      return;
+    }
+    if (typeof node !== "object" || seen.has(node)) return;
+    seen.add(node);
+    const candidates = [];
+    if (node.blob_ref && typeof node.blob_ref === "object") {
+      candidates.push(node.blob_ref);
+    }
+    candidates.push(node);
+    for (const candidate of candidates) {
+      const sha = typeof candidate.sha256 === "string" ? candidate.sha256 : null;
+      let uriSha = null;
+      if (typeof candidate.uri === "string" && candidate.uri.startsWith("blob://")) {
+        uriSha = candidate.uri.slice("blob://".length).split(/[/?#]/)[0] || null;
+      }
+      const mediaType =
+        typeof candidate.media_type === "string" ? candidate.media_type : null;
+      const finalSha = sha || uriSha;
+      if (
+        finalSha &&
+        ((mediaType && mediaType.toLowerCase().startsWith("image/")) ||
+          (!mediaType && uriSha))
+      ) {
+        add({
+          sha256: finalSha,
+          media_type: mediaType || "image/*",
+          size: typeof candidate.size === "number" ? candidate.size : null,
+        });
+      }
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (key === "blob_ref" || key === "data_base64") continue;
+      if (value && typeof value === "object") visit(value, depth + 1);
+    }
+  };
+  visit(value);
+  return [...found.values()];
+}
+
 export class Panel {
   constructor({ id, title }) {
     this.id = id;
@@ -1239,6 +1315,32 @@ export class AgentPanel extends Panel {
     if (input) input.value = "";
   }
 
+  appendImageRefs(container, refs) {
+    for (const ref of refs) {
+      const figure = document.createElement("figure");
+      figure.className = "tool-image";
+      const img = document.createElement("img");
+      img.src = blobUrl(ref.sha256);
+      img.alt = `tool image ${ref.media_type}`;
+      img.loading = "lazy";
+      img.addEventListener("error", () => figure.classList.add("failed"));
+      const caption = document.createElement("figcaption");
+      caption.textContent =
+        `${ref.media_type}${ref.size != null ? ` · ${ref.size} B` : ""} · ` +
+        `${ref.sha256.slice(0, 12)}`;
+      figure.append(img, caption);
+      container.append(figure);
+    }
+  }
+
+  imageRefsElement(refs) {
+    if (!refs || refs.length === 0) return null;
+    const box = document.createElement("div");
+    box.className = "tool-images";
+    this.appendImageRefs(box, refs);
+    return box;
+  }
+
   toolStepsElement(steps) {
     const box = document.createElement("div");
     box.className = "tool-steps";
@@ -1248,6 +1350,7 @@ export class AgentPanel extends Panel {
       const ok = result.ok !== false;
       const row = document.createElement("div");
       row.className = "tool-step";
+      row.classList.toggle("failed", !ok);
       const header = document.createElement("div");
       header.className = "meta";
       header.textContent = `tool ${result.name || call.name || "?"} · ${ok ? "ok" : "error"}`;
@@ -1256,6 +1359,8 @@ export class AgentPanel extends Panel {
       const value = ok ? result.output : result.error ?? result.output;
       body.textContent = formatToolValue(value);
       row.append(header, body);
+      const images = this.imageRefsElement(extractImageRefs(value));
+      if (images) row.append(images);
       box.append(row);
     }
     return box;
@@ -1408,8 +1513,11 @@ export class AgentPanel extends Panel {
         meta.className = "meta";
         const body = document.createElement("div");
         body.className = "message-text";
-        row.append(meta, body);
-        entry = { row, meta, body };
+        const images = document.createElement("div");
+        images.className = "tool-images";
+        images.hidden = true;
+        row.append(meta, body, images);
+        entry = { row, meta, body, images };
         toolRows.set(id, entry);
         messages.append(row);
       }
@@ -1428,6 +1536,8 @@ export class AgentPanel extends Panel {
           const entry = ensureToolRow(call);
           entry.meta.textContent = `tool ${call.name ?? "?"} · running`;
           entry.body.textContent = formatToolValue(call.arguments);
+          entry.images.replaceChildren();
+          entry.images.hidden = true;
           this.context?.status?.(`tool ${call.name ?? "?"}…`);
         } else if (event.type === "tool_result") {
           const result = event.tool_result ?? {};
@@ -1436,9 +1546,16 @@ export class AgentPanel extends Panel {
           const name = result.name || call.name || "?";
           const ok = result.ok !== false;
           entry.meta.textContent = `tool ${name} · ${ok ? "ok" : "error"}`;
-          entry.body.textContent = formatToolValue(
-            ok ? result.output : result.error ?? result.output,
-          );
+          const value = ok ? result.output : result.error ?? result.output;
+          entry.body.textContent = formatToolValue(value);
+          entry.images.replaceChildren();
+          const refs = extractImageRefs(value);
+          if (refs.length > 0) {
+            this.appendImageRefs(entry.images, refs);
+            entry.images.hidden = false;
+          } else {
+            entry.images.hidden = true;
+          }
           entry.row.classList.toggle("failed", !ok);
           this.context?.status?.(`tool ${name}: ${ok ? "ok" : "error"}`);
         } else if (event.type === "done") {
