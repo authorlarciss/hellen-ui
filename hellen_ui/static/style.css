@@ -159,6 +159,9 @@ button:disabled, textarea:disabled { opacity: 0.55; cursor: not-allowed; }
   font-size: 0.85rem;
   margin-bottom: 0.8rem;
 }
+.role-editor { border-top: 1px solid var(--line); margin: 0.8rem 0; padding-top: 0.6rem; }
+.role-editor form { display: grid; gap: 0.5rem; margin-top: 0.5rem; }
+.role-editor .checkbox { display: flex; align-items: center; gap: 0.4rem; }
 .notice .meta { margin-top: 0.3rem; overflow-wrap: anywhere; }
 .notice button { margin-top: 0.5rem; }
 .error { color: var(--bad); font-size: 0.85rem; margin: 0.5rem 0; }

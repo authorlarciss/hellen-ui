@@ -176,6 +176,12 @@ class FakeRuntime(BaseHTTPRequestHandler):
         if path == "/api/v1/entities":
             self._json(405, {"code": "readonly", "message": "archive readonly"})
             return
+        if path == "/api/v1/roles":
+            if body.get("id") == "role-denied":
+                self._json(403, {"code": "forbidden", "message": "scope roles.write required"})
+                return
+            self._json(201, {**body, "kind": "role", "rev": 1})
+            return
         if path == "/api/v1/sessions":
             if body.get("role") == "role-approval" and not body.get("approval_id"):
                 self._json(
@@ -235,6 +241,16 @@ class FakeRuntime(BaseHTTPRequestHandler):
                     "frame_id": "sha256:test",
                 },
             )
+            return
+        self._json(404, {"code": "not_found", "message": "fake runtime"})
+
+    def do_PUT(self) -> None:  # noqa: N802
+        FakeRuntime.auth.append(self.headers.get("Authorization"))
+        length = int(self.headers.get("Content-Length", "0"))
+        body = json.loads(self.rfile.read(length) or b"{}")
+        path = urlsplit(self.path).path
+        if path.startswith("/api/v1/roles/"):
+            self._json(200, {**body, "id": path.rsplit("/", 1)[-1], "kind": "role", "rev": 2})
             return
         self._json(404, {"code": "not_found", "message": "fake runtime"})
 
@@ -464,6 +480,38 @@ def test_roles_line_and_range_summaries(ui: Any) -> None:
     )
     assert status == 200
     assert json.loads(body)["summary"]["id"] == "sum-1"
+
+
+def test_roles_editor_proxy(ui: Any) -> None:
+    server, _ = ui
+    port = server.server_address[1]
+
+    status, _, body = post(
+        port,
+        "/api/v1/roles",
+        {"id": "role-dev", "model": "echo", "tools": ["echo"]},
+    )
+    assert status == 201
+    assert json.loads(body)["id"] == "role-dev"
+
+    status, _, body = post(
+        port,
+        "/api/v1/roles",
+        {"id": "role-denied", "model": "echo"},
+    )
+    assert status == 403
+    assert json.loads(body)["code"] == "forbidden"
+
+    request = Request(
+        f"http://127.0.0.1:{port}/api/v1/roles/role-dev",
+        data=json.dumps({"id": "role-dev", "model": "echo-2"}).encode(),
+        headers={"Content-Type": "application/json", "X-Hellen-Api": "1"},
+        method="PUT",
+    )
+    with urlopen(request, timeout=5) as response:
+        assert response.status == 200
+        updated = json.load(response)
+    assert updated["model"] == "echo-2"
 
 
 def test_readonly_and_unknown(ui: Any) -> None:

@@ -101,6 +101,24 @@ def test_line_and_range_summary_controls() -> None:
     assert "input_hash" in panels
     assert "decided_by" in panels
     assert "reason" in api
+    assert "createRole" in api and "updateRole" in api
+    assert "createRole" in panels and "updateRole" in panels
+    assert "role-editor" in panels
+    assert "role-editor-select" in panels
+    assert "role-form" in panels
+    assert "role-id" in panels
+    assert "role-model" in panels
+    assert "role-tools" in panels
+    assert "role-max-depth" in panels
+    assert "role-interrupt" in panels
+    assert "role-budget-turns" in panels
+    assert "role-budget-tokens" in panels
+    assert "role-persona" in panels
+    assert "role-cwd" in panels
+    assert "role-version" in panels
+    assert "role-extends" in panels
+    assert "roleErrorText" in panels
+    assert "problem?.status === 403" in panels
     assert "archivePanel.handleRuntimeEvent" in read("app.js")
 
 

@@ -115,6 +115,17 @@ export async function listAgentRoles() {
   return request("/api/v1/roles");
 }
 
+export async function createRole(role) {
+  return request("/api/v1/roles", { method: "POST", body: role });
+}
+
+export async function updateRole(roleId, role) {
+  return request(`/api/v1/roles/${encodeURIComponent(roleId)}`, {
+    method: "PUT",
+    body: role,
+  });
+}
+
 export async function getAgentTurns(sessionId) {
   return request(`/api/v1/sessions/${encodeURIComponent(sessionId)}/history`);
 }

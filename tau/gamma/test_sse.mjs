@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   approvalDecisionLine,
   approvalMetaLines,
+  createRole,
   debounce,
   getAgentApproval,
   listAgents,
@@ -11,6 +12,7 @@ import {
   normalizeRuntimeEvent,
   streamAgentMessage,
   subscribeRuntimeEvents,
+  updateRole,
 } from "../../hellen_ui/static/api.js";
 
 class FakeEventSource {
@@ -236,6 +238,32 @@ test("getAgentApproval loads full approval metadata", async () => {
     assert.equal(approval.decided_by, "user:x");
     assert.equal(calls[0].url, "/api/v1/approvals/a1");
     assert.equal(calls[0].options.headers["X-Hellen-Api"], "1");
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+
+test("role API client creates and updates roles", async () => {
+  const previousFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, options });
+    return new Response(JSON.stringify({ id: "role-dev", model: "echo" }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  try {
+    const created = await createRole({ id: "role-dev", model: "echo" });
+    assert.equal(created.id, "role-dev");
+    await updateRole("role-dev", { id: "role-dev", model: "echo-2" });
+    assert.equal(calls[0].url, "/api/v1/roles");
+    assert.equal(calls[0].options.method, "POST");
+    assert.equal(calls[0].options.headers["X-Hellen-Api"], "1");
+    assert.equal(calls[1].url, "/api/v1/roles/role-dev");
+    assert.equal(calls[1].options.method, "PUT");
+    assert.equal(JSON.parse(calls[1].options.body).model, "echo-2");
   } finally {
     globalThis.fetch = previousFetch;
   }

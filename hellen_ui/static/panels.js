@@ -4,6 +4,7 @@ import {
   approveAgentApproval,
   createAgentRangeSummary,
   createAgentSession,
+  createRole,
   debounce,
   getAgentApproval,
   getAgentLine,
@@ -18,6 +19,7 @@ import {
   listEntities,
   setAgentLineTip,
   streamAgentMessage,
+  updateRole,
 } from "./api.js";
 
 const KIND_OPTIONS = [
@@ -278,6 +280,8 @@ export class AgentPanel extends Panel {
     this.selected = new Set();
     this.summaries = [];
     this.agents = new Map();
+    this.roles = [];
+    this.editingRoleId = null;
     this.stepsByTurn = new Map();
     this.approvalInfo = null;
     this.scheduleSessionsReload = debounce(() => {
@@ -305,6 +309,34 @@ export class AgentPanel extends Panel {
         </label>
         <button type="submit">Создать сессию</button>
       </form>
+      <section id="role-editor" class="role-editor">
+        <div class="panel-head">
+          <h3>Роли</h3>
+          <button type="button" id="role-new">Новая роль</button>
+        </div>
+        <label>Роль
+          <select id="role-editor-select"></select>
+        </label>
+        <form id="role-form">
+          <div class="filters">
+            <label>ID <input id="role-id" required></label>
+            <label>Model <input id="role-model" required></label>
+            <label>Version <input id="role-version" value="1"></label>
+            <label>Max depth <input id="role-max-depth" type="number" min="0" value="0"></label>
+            <label class="checkbox">Interrupt <input id="role-interrupt" type="checkbox" checked></label>
+          </div>
+          <div class="filters">
+            <label>Budget turns <input id="role-budget-turns" type="number" min="1"></label>
+            <label>Budget tokens <input id="role-budget-tokens" type="number" min="1"></label>
+            <label>CWD <input id="role-cwd"></label>
+            <label>Extends <input id="role-extends"></label>
+          </div>
+          <label>Tools (через запятую) <textarea id="role-tools" rows="2"></textarea></label>
+          <label>Persona <textarea id="role-persona" rows="3"></textarea></label>
+          <div id="role-editor-error" class="error" hidden></div>
+          <button type="submit" id="role-save">Создать роль</button>
+        </form>
+      </section>
       <div id="agent-approval" class="notice" hidden>
         <div id="agent-approval-text"></div>
         <div id="agent-approval-meta" class="meta" hidden></div>
@@ -361,6 +393,15 @@ export class AgentPanel extends Panel {
         void this.send();
       }
     });
+    this.root.querySelector("#role-new").addEventListener("click", () => this.startNewRole());
+    this.root.querySelector("#role-editor-select").addEventListener("change", (event) => {
+      const id = event.target.value;
+      if (id) this.selectRoleForEdit(id);
+    });
+    this.root.querySelector("#role-form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      void this.saveRole();
+    });
     await this.loadRoles();
     await this.loadSessions();
     await this.loadAgents();
@@ -382,28 +423,183 @@ export class AgentPanel extends Panel {
   }
 
   async loadRoles() {
-    const select = this.root.querySelector("#agent-role");
-    select.replaceChildren();
     try {
       const payload = await listAgentRoles();
-      const roles = payload.roles ?? [];
-      if (roles.length === 0) {
-        const option = document.createElement("option");
-        option.value = "";
-        option.textContent = "нет ролей";
-        select.append(option);
-        select.disabled = true;
-        return;
-      }
-      for (const role of roles) {
-        const option = document.createElement("option");
-        option.value = role.id;
-        option.textContent = `${role.id} · rev=${role.rev}`;
-        select.append(option);
+      this.roles = payload.roles ?? [];
+      this.renderRoleSelectors();
+      if (this.editingRoleId && this.roles.some((role) => role.id === this.editingRoleId)) {
+        this.selectRoleForEdit(this.editingRoleId);
+      } else if (this.roles.length > 0) {
+        this.selectRoleForEdit(this.roles[0].id);
+      } else {
+        this.startNewRole();
       }
     } catch (problem) {
       this.showError(`Роли недоступны: ${problem.message ?? problem}`);
+      this.showRoleError(this.roleErrorText(problem));
     }
+  }
+
+  renderRoleSelectors() {
+    const select = this.root.querySelector("#agent-role");
+    const editor = this.root.querySelector("#role-editor-select");
+    const current = select.value;
+    const currentEditor = this.editingRoleId ?? editor.value;
+    select.replaceChildren();
+    editor.replaceChildren();
+    if (this.roles.length === 0) {
+      for (const box of [select, editor]) {
+        const option = document.createElement("option");
+        option.value = "";
+        option.textContent = "нет ролей";
+        box.append(option);
+      }
+      select.disabled = true;
+      return;
+    }
+    select.disabled = false;
+    for (const role of this.roles) {
+      const option = document.createElement("option");
+      option.value = role.id;
+      option.textContent = `${role.id} · rev=${role.rev}`;
+      select.append(option);
+      const editOption = option.cloneNode(true);
+      editor.append(editOption);
+    }
+    if (current && this.roles.some((role) => role.id === current)) {
+      select.value = current;
+    }
+    if (currentEditor && this.roles.some((role) => role.id === currentEditor)) {
+      editor.value = currentEditor;
+    }
+  }
+
+  startNewRole() {
+    this.editingRoleId = null;
+    const editor = this.root.querySelector("#role-editor-select");
+    if (editor) editor.value = "";
+    this.showRoleError("");
+    const values = {
+      "role-id": "",
+      "role-model": "echo",
+      "role-version": "1",
+      "role-max-depth": "0",
+      "role-budget-turns": "",
+      "role-budget-tokens": "",
+      "role-cwd": "",
+      "role-extends": "",
+      "role-tools": "",
+      "role-persona": "",
+    };
+    for (const [id, value] of Object.entries(values)) {
+      const input = this.root.querySelector(`#${id}`);
+      if (input) input.value = value;
+    }
+    const interrupt = this.root.querySelector("#role-interrupt");
+    if (interrupt) interrupt.checked = true;
+    const save = this.root.querySelector("#role-save");
+    if (save) save.textContent = "Создать роль";
+    const idInput = this.root.querySelector("#role-id");
+    if (idInput) idInput.disabled = false;
+  }
+
+  selectRoleForEdit(roleId) {
+    const role = this.roles.find((item) => item.id === roleId);
+    if (!role) return;
+    this.editingRoleId = role.id;
+    const editor = this.root.querySelector("#role-editor-select");
+    if (editor) editor.value = role.id;
+    this.showRoleError("");
+    this.fillRoleForm(role);
+    const save = this.root.querySelector("#role-save");
+    if (save) save.textContent = "Сохранить роль";
+    const idInput = this.root.querySelector("#role-id");
+    if (idInput) idInput.disabled = true;
+  }
+
+  fillRoleForm(role) {
+    const set = (id, value) => {
+      const input = this.root.querySelector(`#${id}`);
+      if (input) input.value = value ?? "";
+    };
+    set("role-id", role.id);
+    set("role-model", role.model ?? "echo");
+    set("role-version", role.role_version ?? "1");
+    set("role-max-depth", role.max_depth ?? 0);
+    set("role-budget-turns", role.budget_turns ?? "");
+    set("role-budget-tokens", role.budget_tokens ?? "");
+    set("role-cwd", role.cwd ?? "");
+    set("role-extends", role.extends ?? "");
+    set("role-tools", (role.tools ?? []).join(", "));
+    set("role-persona", role.persona ?? "");
+    const interrupt = this.root.querySelector("#role-interrupt");
+    if (interrupt) interrupt.checked = Boolean(role.interrupt);
+  }
+
+  readRoleForm() {
+    const value = (id) => this.root.querySelector(`#${id}`)?.value.trim() ?? "";
+    const integer = (id, fallback = null) => {
+      const raw = value(id);
+      if (raw === "") return fallback;
+      const number = Number(raw);
+      if (!Number.isInteger(number)) {
+        throw new Error(`${id} должен быть целым числом`);
+      }
+      return number;
+    };
+    const tools = value("role-tools")
+      .split(/[\s,]+/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    const id = value("role-id");
+    const model = value("role-model");
+    if (!id) throw new Error("role id обязателен");
+    if (!model) throw new Error("role model обязателен");
+    return {
+      id,
+      model,
+      tools,
+      max_depth: integer("role-max-depth", 0),
+      interrupt: Boolean(this.root.querySelector("#role-interrupt")?.checked),
+      budget_turns: integer("role-budget-turns"),
+      budget_tokens: integer("role-budget-tokens"),
+      persona: value("role-persona"),
+      cwd: value("role-cwd"),
+      role_version: value("role-version") || "1",
+      extends: value("role-extends") || null,
+    };
+  }
+
+  async saveRole() {
+    this.showRoleError("");
+    try {
+      const body = this.readRoleForm();
+      const saved = this.editingRoleId
+        ? await updateRole(this.editingRoleId, body)
+        : await createRole(body);
+      this.editingRoleId = saved?.id ?? body.id;
+      await this.loadRoles();
+      this.context?.status?.(`роль ${this.editingRoleId} сохранена`);
+    } catch (problem) {
+      this.showRoleError(this.roleErrorText(problem));
+    }
+  }
+
+  roleErrorText(problem) {
+    if (problem?.status === 403) {
+      return `Нет прав на изменение ролей: ${problem.message ?? problem}`;
+    }
+    if (problem?.status === 400) {
+      return `Ошибка валидации роли: ${problem.message ?? problem}`;
+    }
+    return `Роль не сохранена: ${problem.message ?? problem}`;
+  }
+
+  showRoleError(message) {
+    const error = this.root?.querySelector("#role-editor-error");
+    if (!error) return;
+    error.hidden = message === "";
+    error.textContent = message;
   }
 
   showApproval(approvalId, info = {}) {
