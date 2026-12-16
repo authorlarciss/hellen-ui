@@ -144,6 +144,7 @@ getCapabilities()
       "ok",
     );
     settingsPanel.setCapabilities(payload);
+    agentPanel.setCapabilities(payload);
   })
   .catch((problem) => {
     setStatus(`runtime недоступен: ${problem?.message ?? problem}`, "bad");

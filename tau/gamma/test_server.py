@@ -40,7 +40,61 @@ class FakeRuntime(BaseHTTPRequestHandler):
         if path == "/api/v1/sessions":
             self._json(
                 200,
-                {"sessions": [{"id": "s-1", "role": "role-dev", "role_rev": 1}]},
+                {
+                    "sessions": [
+                        {
+                            "id": "s-1",
+                            "role": "role-dev",
+                            "role_rev": 1,
+                            "profile": {
+                                "tools": ["echo"],
+                                "capabilities": ["chat", "stream"],
+                                "context_limit": 4096,
+                                "max_depth": 2,
+                                "workspace_scope": "/work",
+                                "architecture": "agent.v1",
+                            },
+                        }
+                    ]
+                },
+            )
+            return
+        if path == "/api/v1/sessions/s-1":
+            self._json(
+                200,
+                {
+                    "id": "s-1",
+                    "session_id": "s-1",
+                    "role": "role-dev",
+                    "role_rev": 1,
+                    "profile": {
+                        "tools": ["echo"],
+                        "capabilities": ["chat", "stream"],
+                        "context_limit": 4096,
+                        "max_depth": 2,
+                        "workspace_scope": "/work",
+                        "architecture": "agent.v1",
+                    },
+                },
+            )
+            return
+        if path == "/api/v1/capabilities":
+            self._json(
+                200,
+                {
+                    "api_version": "1",
+                    "capabilities": ["health", "sessions", "profiles", "models", "tools"],
+                    "models": [
+                        {
+                            "key": "echo",
+                            "provider_id": "echo",
+                            "model": "echo",
+                            "vision": False,
+                            "tools": ["echo"],
+                        }
+                    ],
+                    "tools": [{"name": "echo"}],
+                },
             )
             return
         if path == "/api/v1/roles":
@@ -120,6 +174,14 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 200,
                 {
                     "session_id": "s-1",
+                    "profile": {
+                        "tools": ["echo"],
+                        "capabilities": ["chat", "stream"],
+                        "context_limit": 4096,
+                        "max_depth": 2,
+                        "workspace_scope": "/work",
+                        "architecture": "agent.v1",
+                    },
                     "turns": [
                         {"id": "t-1", "author": "user", "text": "hello", "created_at": "now"},
                         {
@@ -438,9 +500,14 @@ def test_runtime_sessions_and_chat_proxy(ui: Any) -> None:
     assert FakeRuntime.seen[-1] == ("/api/v1/sessions", "1")
     assert FakeRuntime.auth[-1] == "Bearer secret"
 
+    status, _, body = get(port, "/api/v1/sessions/s-1")
+    assert status == 200
+    assert json.loads(body)["profile"]["context_limit"] == 4096
+
     status, _, body = get(port, "/api/v1/sessions/s-1/history")
     assert status == 200
     assert len(json.loads(body)["turns"]) == 2
+    assert json.loads(body)["profile"]["architecture"] == "agent.v1"
     status, _, body = get(port, "/api/v1/sessions/s-1/line")
     assert status == 200
     assert json.loads(body)["turns"][0]["id"] == "t-1"

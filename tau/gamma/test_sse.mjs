@@ -20,9 +20,12 @@ import {
 } from "../../hellen_ui/static/api.js";
 import {
   contextModeLabel,
+  effectiveSessionProfile,
   entityKindLabel,
   extractImageRefs,
+  findModelMetadata,
   formatContextChars,
+  formatModelTools,
   isSessionKind,
   sessionLabel,
   sessionMeta,
@@ -438,4 +441,65 @@ test("shell helpers: session guards, labels and context formatting", () => {
   assert.equal(formatContextChars(0), "0 симв.");
   assert.match(formatContextChars(1240), /1.240 симв\./);
   assert.match(formatContextChars(150000), /150k симв\./);
+});
+
+
+test("effectiveSessionProfile uses profile and legacy role fallback", () => {
+  const profileSession = {
+    id: "s1",
+    profile: {
+      tools: ["echo", "workspace.write"],
+      capabilities: ["chat", "stream"],
+      context_limit: 8192,
+      max_depth: 2,
+      workspace_scope: "/work",
+      architecture: "agent.v1",
+    },
+  };
+  assert.deepEqual(effectiveSessionProfile(profileSession, { tools: ["ignored"] }), {
+    declared: true,
+    source: "profile",
+    tools: ["echo", "workspace.write"],
+    capabilities: ["chat", "stream"],
+    context_limit: 8192,
+    max_depth: 2,
+    workspace_scope: "/work",
+    architecture: "agent.v1",
+  });
+
+  const legacy = effectiveSessionProfile(
+    { id: "old", profile: null },
+    { tools: ["echo"], max_depth: 3 },
+  );
+  assert.deepEqual(legacy, {
+    declared: false,
+    source: "legacy",
+    tools: ["echo"],
+    capabilities: [],
+    context_limit: null,
+    max_depth: 3,
+    workspace_scope: null,
+    architecture: "",
+  });
+  assert.equal(
+    effectiveSessionProfile({ id: "old" }, { tools: [], max_depth: 0 }).max_depth,
+    null,
+  );
+});
+
+test("model metadata lookup exposes vision and tools metadata", () => {
+  const capabilities = {
+    models: [
+      { key: "echo", provider_id: "echo", model: "echo", vision: false, tools: ["echo"] },
+      { key: "http", provider_id: "http", model: "vision-model", vision: true, tools: true },
+    ],
+  };
+  const echo = findModelMetadata(capabilities, { model: "echo" });
+  assert.equal(echo.vision, false);
+  assert.equal(formatModelTools(echo.tools), "echo");
+  const http = findModelMetadata(capabilities, { model: "VISION-MODEL" });
+  assert.equal(http.vision, true);
+  assert.equal(formatModelTools(http.tools), "включены");
+  assert.equal(findModelMetadata(capabilities, { model: "missing" }), null);
+  assert.equal(formatModelTools(undefined), "—");
 });

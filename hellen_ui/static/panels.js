@@ -121,6 +121,74 @@ export function contextModeLabel(value) {
   return "—";
 }
 
+function stringList(value) {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item) => typeof item === "string" && item.trim().length > 0);
+}
+
+function nullableNumber(value) {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function profileFromRole(role) {
+  const depth = Number(role?.max_depth);
+  return {
+    declared: false,
+    source: "legacy",
+    tools: stringList(role?.tools),
+    capabilities: [],
+    context_limit: null,
+    max_depth: Number.isFinite(depth) && depth > 0 ? depth : null,
+    workspace_scope: null,
+    architecture: "",
+  };
+}
+
+export function effectiveSessionProfile(session, role = null) {
+  const raw = session?.profile;
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    return {
+      declared: true,
+      source: "profile",
+      tools: stringList(raw.tools),
+      capabilities: stringList(raw.capabilities),
+      context_limit: nullableNumber(raw.context_limit),
+      max_depth: nullableNumber(raw.max_depth),
+      workspace_scope:
+        typeof raw.workspace_scope === "string" && raw.workspace_scope.trim()
+          ? raw.workspace_scope
+          : null,
+      architecture: typeof raw.architecture === "string" ? raw.architecture : "",
+    };
+  }
+  return profileFromRole(role);
+}
+
+export function findModelMetadata(capabilities, role) {
+  const modelId = typeof role?.model === "string" ? role.model.trim().toLowerCase() : "";
+  if (!modelId) return null;
+  const models = Array.isArray(capabilities?.models) ? capabilities.models : [];
+  return (
+    models.find((item) => {
+      if (!item || typeof item !== "object") return false;
+      return [item.key, item.model, item.provider_id].some(
+        (value) =>
+          typeof value === "string" && value.trim().toLowerCase() === modelId,
+      );
+    }) ?? null
+  );
+}
+
+export function formatModelTools(value) {
+  if (Array.isArray(value)) {
+    return value.length > 0 ? value.map(String).join(", ") : "—";
+  }
+  if (typeof value === "boolean") return value ? "включены" : "выключены";
+  if (typeof value === "string") return value.trim() || "—";
+  if (value && typeof value === "object") return JSON.stringify(value);
+  return "—";
+}
+
 function sessionStamp(session) {
   const stamp = Date.parse(session?.created_at ?? "");
   return Number.isNaN(stamp) ? null : stamp;
@@ -547,6 +615,7 @@ export class AgentPanel extends Panel {
     this.roles = [];
     this.sessions = [];
     this.sessionInfo = null;
+    this.capabilities = null;
     this.pendingAttachments = [];
     this.stepsByTurn = new Map();
     this.approvalInfo = null;
@@ -624,6 +693,13 @@ export class AgentPanel extends Panel {
               <button type="button" id="params-refresh" class="icon-btn" title="Обновить детали">⟳</button>
             </div>
             <div id="session-params" class="param-rows"></div>
+          </section>
+          <section class="params-section" id="session-profile-section">
+            <div class="params-head">
+              <h3>Профиль сессии</h3>
+              <span id="session-profile-source" class="pill">—</span>
+            </div>
+            <div id="session-profile-params" class="param-rows"></div>
           </section>
           <section class="params-section">
             <div class="params-head"><h3>Контекст и память</h3></div>
@@ -1104,16 +1180,33 @@ export class AgentPanel extends Panel {
     return row;
   }
 
+  setCapabilities(payload) {
+    this.capabilities = payload ?? null;
+    this.renderParams();
+  }
+
   renderParams() {
     const box = this.q("#session-params");
     if (!box) return;
     this.q("#agent-params")?.classList.toggle("is-setup", this.setupOpen);
     box.replaceChildren();
+    const profileBox = this.q("#session-profile-params");
+    const profileSource = this.q("#session-profile-source");
+    const resetProfile = (text) => {
+      if (profileSource) profileSource.textContent = "—";
+      if (!profileBox) return;
+      profileBox.replaceChildren();
+      const note = document.createElement("p");
+      note.className = "muted";
+      note.textContent = text;
+      profileBox.append(note);
+    };
     if (this.setupOpen) {
       const note = document.createElement("p");
       note.className = "muted";
       note.textContent = "Разговор ещё не создан: заполни роль и каталог в форме.";
       box.append(note);
+      resetProfile("Профиль появится после создания разговора.");
       return;
     }
     const session = this.session();
@@ -1122,20 +1215,30 @@ export class AgentPanel extends Panel {
       note.className = "muted";
       note.textContent = "Разговор не выбран.";
       box.append(note);
+      resetProfile("Разговор не выбран.");
       return;
     }
     const role = this.roleFor(session);
-    const tools = Array.isArray(role?.tools) ? role.tools : [];
+    const modelMetadata = findModelMetadata(this.capabilities, role);
     const dl = document.createElement("dl");
     dl.className = "param-rows";
     dl.append(
       this.paramRow("Роль", session.role || "—"),
       this.paramRow("Модель", role?.model || "—"),
-      this.paramRow(
-        "Глубина субагентов",
-        role?.max_depth !== undefined && role?.max_depth !== null ? String(role.max_depth) : "—",
-      ),
-      this.paramRow("Инструменты", tools.length ? tools.join(", ") : "—"),
+    );
+    if (role?.model) {
+      dl.append(
+        this.paramRow(
+          "Vision",
+          modelMetadata ? (modelMetadata.vision ? "да" : "нет") : "—",
+        ),
+        this.paramRow("Tools модели", formatModelTools(modelMetadata?.tools)),
+      );
+      if (modelMetadata?.provider_id) {
+        dl.append(this.paramRow("Провайдер модели", modelMetadata.provider_id));
+      }
+    }
+    dl.append(
       this.paramRow("Каталог", session.cwd || "—"),
       this.paramRow("Проект", session.project || "—"),
       this.paramRow("Контекст", contextModeLabel(session.context_mode)),
@@ -1143,6 +1246,35 @@ export class AgentPanel extends Panel {
       this.paramRow("ID", session.id, true),
     );
     box.append(dl);
+    this.renderProfileParams(session, role);
+  }
+
+  renderProfileParams(session, role) {
+    const box = this.q("#session-profile-params");
+    const source = this.q("#session-profile-source");
+    if (!box) return;
+    const profile = effectiveSessionProfile(session, role);
+    if (source) {
+      source.textContent = profile.declared ? "effective" : "legacy fallback";
+      source.dataset.source = profile.declared ? "profile" : "legacy";
+    }
+    const dl = document.createElement("dl");
+    dl.className = "param-rows profile-rows";
+    dl.append(
+      this.paramRow("Инструменты", profile.tools.length ? profile.tools.join(", ") : "—"),
+      this.paramRow("Возможности", profile.capabilities.length ? profile.capabilities.join(", ") : "—"),
+      this.paramRow(
+        "Лимит контекста",
+        profile.context_limit !== null ? String(profile.context_limit) : "—",
+      ),
+      this.paramRow(
+        "Глубина субагентов",
+        profile.max_depth !== null ? String(profile.max_depth) : "—",
+      ),
+      this.paramRow("Область workspace", profile.workspace_scope || "—"),
+      this.paramRow("Архитектура", profile.architecture || "—"),
+    );
+    box.replaceChildren(dl);
   }
 
   /* Thread */
@@ -1646,6 +1778,10 @@ export class AgentPanel extends Panel {
         ...linePayload,
         turns: lineTurns.map((turn) => turn.id),
       };
+      const profile = turnsPayload?.profile ?? linePayload?.profile ?? undefined;
+      if (profile !== undefined) {
+        this.sessionInfo = { ...(this.sessionInfo ?? {}), profile };
+      }
       const stepEntries = await Promise.all(
         lineTurns
           .filter((turn) => turn.author === "agent")

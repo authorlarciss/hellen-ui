@@ -822,6 +822,9 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
   font-weight: 700;
 }
 .param-rows { display: grid; gap: 7px; }
+.profile-rows { gap: 6px; }
+.pill[data-source="legacy"] { color: var(--warn); border-color: var(--warn-line); background: #1b170e; }
+.pill[data-source="profile"] { color: var(--good); border-color: var(--good-line); }
 .param-row {
   display: grid;
   grid-template-columns: 112px minmax(0, 1fr);

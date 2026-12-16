@@ -208,6 +208,19 @@ def test_line_and_range_summary_controls() -> None:
     assert "tool-images" in panels
     assert "blob://" in panels
     assert "message.tool_result" in api
+    assert "effectiveSessionProfile" in panels
+    assert "findModelMetadata" in panels
+    assert "formatModelTools" in panels
+    assert "session-profile" in panels
+    assert "session-profile-params" in panels
+    assert "session-profile-source" in panels
+    assert "Лимит контекста" in panels
+    assert "Область workspace" in panels
+    assert "Архитектура" in panels
+    assert "Vision" in panels
+    assert "Tools модели" in panels
+    assert "setCapabilities" in panels
+    assert "agentPanel.setCapabilities" in read("app.js")
     assert "archivePanel.handleRuntimeEvent" in read("app.js")
 
 
