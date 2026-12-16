@@ -7,11 +7,13 @@ import {
   createRole,
   debounce,
   getAgentApproval,
+  getModelSettings,
   listAgents,
   mapStreamEvent,
   normalizeRuntimeEvent,
   streamAgentMessage,
   subscribeRuntimeEvents,
+  updateModelSettings,
   updateRole,
 } from "../../hellen_ui/static/api.js";
 
@@ -264,6 +266,52 @@ test("role API client creates and updates roles", async () => {
     assert.equal(calls[1].url, "/api/v1/roles/role-dev");
     assert.equal(calls[1].options.method, "PUT");
     assert.equal(JSON.parse(calls[1].options.body).model, "echo-2");
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+
+test("model settings client reads and updates safe payload", async () => {
+  const previousFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, options });
+    return new Response(
+      JSON.stringify({
+        configured: true,
+        model: "m1",
+        provider: "http",
+        url_configured: true,
+        api_key_set: true,
+        saved: true,
+        applied: false,
+        restart_required: true,
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  };
+  try {
+    const settings = await getModelSettings();
+    assert.equal(settings.restart_required, true);
+    await updateModelSettings({
+      url: "http://localhost:1/v1",
+      model: "m2",
+      api_key: "secret",
+      timeout: 5,
+      context_window: 4096,
+      max_output: 512,
+      tokenizer: "heuristic",
+      tools: ["echo"],
+    });
+    assert.equal(calls[0].url, "/api/v1/model-settings");
+    assert.equal(calls[0].options.method, "GET");
+    assert.equal(calls[1].url, "/api/v1/model-settings");
+    assert.equal(calls[1].options.method, "PUT");
+    const body = JSON.parse(calls[1].options.body);
+    assert.equal(body.url, "http://localhost:1/v1");
+    assert.equal(body.api_key, "secret");
+    assert.equal(body.tools[0], "echo");
   } finally {
     globalThis.fetch = previousFetch;
   }

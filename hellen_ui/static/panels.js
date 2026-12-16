@@ -8,6 +8,7 @@ import {
   debounce,
   getAgentApproval,
   getAgentLine,
+  getModelSettings,
   getAgentSteps,
   getAgentTurns,
   getEntity,
@@ -19,6 +20,7 @@ import {
   listEntities,
   setAgentLineTip,
   streamAgentMessage,
+  updateModelSettings,
   updateRole,
 } from "./api.js";
 
@@ -282,6 +284,7 @@ export class AgentPanel extends Panel {
     this.agents = new Map();
     this.roles = [];
     this.editingRoleId = null;
+    this.modelSettings = null;
     this.stepsByTurn = new Map();
     this.approvalInfo = null;
     this.scheduleSessionsReload = debounce(() => {
@@ -335,6 +338,31 @@ export class AgentPanel extends Panel {
           <label>Persona <textarea id="role-persona" rows="3"></textarea></label>
           <div id="role-editor-error" class="error" hidden></div>
           <button type="submit" id="role-save">Создать роль</button>
+        </form>
+      </section>
+      <section id="model-settings" class="model-settings">
+        <div class="panel-head">
+          <h3>Model settings</h3>
+          <button type="button" id="model-refresh">Обновить</button>
+        </div>
+        <div id="model-settings-status" class="meta"></div>
+        <div id="model-settings-error" class="error" hidden></div>
+        <form id="model-settings-form">
+          <div class="filters">
+            <label>URL <input id="model-url" type="url"></label>
+            <label>Model <input id="model-name"></label>
+            <label>API key <input id="model-api-key" type="password" autocomplete="off"></label>
+            <label class="checkbox">Очистить API key <input id="model-api-key-clear" type="checkbox"></label>
+          </div>
+          <div class="filters">
+            <label>Timeout <input id="model-timeout" type="number" step="any" min="0"></label>
+            <label>Context window <input id="model-context-window" type="number" min="1"></label>
+            <label>Max output <input id="model-max-output" type="number" min="1"></label>
+            <label>Tokenizer <input id="model-tokenizer"></label>
+          </div>
+          <label>Tools (через запятую; true/false — все/без) <textarea id="model-tools" rows="2"></textarea></label>
+          <div id="model-restart" class="notice" hidden>Настройки сохранены, требуется перезапуск runtime.</div>
+          <button type="submit" id="model-save">Сохранить модель</button>
         </form>
       </section>
       <div id="agent-approval" class="notice" hidden>
@@ -402,9 +430,17 @@ export class AgentPanel extends Panel {
       event.preventDefault();
       void this.saveRole();
     });
+    this.root.querySelector("#model-refresh").addEventListener("click", () => {
+      void this.loadModelSettings();
+    });
+    this.root.querySelector("#model-settings-form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      void this.saveModelSettings();
+    });
     await this.loadRoles();
     await this.loadSessions();
     await this.loadAgents();
+    await this.loadModelSettings();
   }
 
   async loadAgents() {
@@ -597,6 +633,138 @@ export class AgentPanel extends Panel {
 
   showRoleError(message) {
     const error = this.root?.querySelector("#role-editor-error");
+    if (!error) return;
+    error.hidden = message === "";
+    error.textContent = message;
+  }
+
+  async loadModelSettings() {
+    this.showModelError("");
+    try {
+      const settings = await getModelSettings();
+      this.applyModelSettings(settings);
+    } catch (problem) {
+      this.showModelError(this.modelErrorText(problem));
+    }
+  }
+
+  applyModelSettings(settings) {
+    this.modelSettings = settings ?? {};
+    const set = (id, value) => {
+      const input = this.root.querySelector(`#${id}`);
+      if (input) input.value = value ?? "";
+    };
+    const url = this.root.querySelector("#model-url");
+    if (url) {
+      url.value = "";
+      url.placeholder = settings?.url_configured
+        ? `configured: ${settings.url ?? "redacted"}`
+        : "https://…/v1/chat/completions";
+    }
+    set("model-name", settings?.model ?? "");
+    set("model-timeout", settings?.timeout ?? "");
+    set("model-context-window", settings?.context_window ?? "");
+    set("model-max-output", settings?.max_output ?? "");
+    set("model-tokenizer", settings?.tokenizer ?? "");
+    set("model-tools", Array.isArray(settings?.tools)
+      ? settings.tools.join(", ")
+      : typeof settings?.tools === "boolean"
+        ? String(settings.tools)
+        : "");
+    const key = this.root.querySelector("#model-api-key");
+    if (key) {
+      key.value = "";
+      key.placeholder = settings?.api_key_set ? "установлен — оставьте пустым" : "не установлен";
+    }
+    const clear = this.root.querySelector("#model-api-key-clear");
+    if (clear) clear.checked = false;
+    const status = this.root.querySelector("#model-settings-status");
+    if (status) {
+      status.textContent = [
+        `configured: ${Boolean(settings?.configured)}`,
+        `model: ${settings?.model ?? "—"}`,
+        `provider: ${settings?.provider ?? "—"}`,
+        `url_configured: ${Boolean(settings?.url_configured)}`,
+        `api_key_set: ${Boolean(settings?.api_key_set)}`,
+        `saved: ${Boolean(settings?.saved)}`,
+        `applied: ${Boolean(settings?.applied)}`,
+        `restart_required: ${Boolean(settings?.restart_required)}`,
+      ].join(" · ");
+    }
+    const restart = this.root.querySelector("#model-restart");
+    if (restart) restart.hidden = !settings?.restart_required;
+  }
+
+  readModelSettings() {
+    const text = (id) => this.root.querySelector(`#${id}`)?.value.trim() ?? "";
+    const positive = (id) => {
+      const raw = text(id);
+      if (raw === "") return null;
+      const number = Number(raw);
+      if (!Number.isFinite(number) || number <= 0) {
+        throw new Error(`${id} должен быть положительным числом`);
+      }
+      return number;
+    };
+    const integer = (id) => {
+      const raw = text(id);
+      if (raw === "") return null;
+      const number = Number(raw);
+      if (!Number.isInteger(number) || number < 1) {
+        throw new Error(`${id} должен быть положительным целым`);
+      }
+      return number;
+    };
+    const toolsRaw = text("model-tools");
+    let tools;
+    if (toolsRaw.toLowerCase() === "true") tools = true;
+    else if (toolsRaw.toLowerCase() === "false") tools = false;
+    else tools = toolsRaw.split(/[\s,]+/).map((item) => item.trim()).filter(Boolean);
+    const body = {
+      model: text("model-name") || null,
+      timeout: positive("model-timeout"),
+      context_window: integer("model-context-window"),
+      max_output: integer("model-max-output"),
+      tokenizer: text("model-tokenizer") || null,
+      tools,
+    };
+    const url = text("model-url");
+    if (url) body.url = url;
+    const clear = Boolean(this.root.querySelector("#model-api-key-clear")?.checked);
+    const key = text("model-api-key");
+    if (clear) body.api_key = "";
+    else if (key) body.api_key = key;
+    return body;
+  }
+
+  async saveModelSettings() {
+    this.showModelError("");
+    try {
+      const body = this.readModelSettings();
+      const saved = await updateModelSettings(body);
+      this.applyModelSettings(saved);
+      this.context?.status?.(
+        saved?.restart_required
+          ? "Настройки модели сохранены; требуется перезапуск runtime"
+          : "Настройки модели сохранены",
+      );
+    } catch (problem) {
+      this.showModelError(this.modelErrorText(problem));
+    }
+  }
+
+  modelErrorText(problem) {
+    if (problem?.status === 403) {
+      return `Нет прав на изменение настроек модели: ${problem.message ?? problem}`;
+    }
+    if (problem?.status === 400) {
+      return `Ошибка валидации настроек модели: ${problem.message ?? problem}`;
+    }
+    return `Настройки модели не сохранены: ${problem.message ?? problem}`;
+  }
+
+  showModelError(message) {
+    const error = this.root?.querySelector("#model-settings-error");
     if (!error) return;
     error.hidden = message === "";
     error.textContent = message;

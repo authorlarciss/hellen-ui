@@ -46,6 +46,27 @@ class FakeRuntime(BaseHTTPRequestHandler):
         if path == "/api/v1/roles":
             self._json(200, {"roles": [{"id": "role-dev", "rev": 1}]})
             return
+        if path == "/api/v1/model-settings":
+            self._json(
+                200,
+                {
+                    "configured": True,
+                    "model": "m1",
+                    "provider": "http",
+                    "url": "http://127.0.0.1:9999/…",
+                    "url_configured": True,
+                    "api_key_set": True,
+                    "timeout": 5,
+                    "context_window": 4096,
+                    "max_output": 512,
+                    "tokenizer": "heuristic",
+                    "tools": ["echo"],
+                    "saved": True,
+                    "applied": False,
+                    "restart_required": True,
+                },
+            )
+            return
         if path == "/api/v1/entities/s-1":
             self._json(
                 200,
@@ -251,6 +272,24 @@ class FakeRuntime(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path.startswith("/api/v1/roles/"):
             self._json(200, {**body, "id": path.rsplit("/", 1)[-1], "kind": "role", "rev": 2})
+            return
+        if path == "/api/v1/model-settings":
+            if body.get("model") == "forbidden":
+                self._json(403, {"code": "forbidden", "message": "scope model.write required"})
+                return
+            self._json(
+                200,
+                {
+                    **body,
+                    "configured": True,
+                    "provider": "http",
+                    "url_configured": True,
+                    "api_key_set": True,
+                    "saved": True,
+                    "applied": False,
+                    "restart_required": True,
+                },
+            )
             return
         self._json(404, {"code": "not_found", "message": "fake runtime"})
 
@@ -512,6 +551,32 @@ def test_roles_editor_proxy(ui: Any) -> None:
         assert response.status == 200
         updated = json.load(response)
     assert updated["model"] == "echo-2"
+
+
+def test_model_settings_proxy(ui: Any) -> None:
+    server, _ = ui
+    port = server.server_address[1]
+
+    status, headers, body = get(port, "/api/v1/model-settings")
+    assert status == 200
+    assert headers["X-Hellen-Api"] == "1"
+    payload = json.loads(body)
+    assert payload["restart_required"] is True
+    assert payload["api_key_set"] is True
+    assert "api_key" not in payload
+    assert FakeRuntime.auth[-1] == "Bearer secret"
+
+    # PUT is the actual model-settings method.
+    request = Request(
+        f"http://127.0.0.1:{port}/api/v1/model-settings",
+        data=json.dumps({"model": "m3"}).encode(),
+        headers={"Content-Type": "application/json", "X-Hellen-Api": "1"},
+        method="PUT",
+    )
+    with urlopen(request, timeout=5) as response:
+        assert response.status == 200
+        updated = json.load(response)
+    assert updated["model"] == "m3"
 
 
 def test_readonly_and_unknown(ui: Any) -> None:

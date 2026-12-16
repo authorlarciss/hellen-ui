@@ -78,6 +78,14 @@ export async function getCapabilities() {
   return request("/api/v1/capabilities");
 }
 
+export async function getModelSettings() {
+  return request("/api/v1/model-settings");
+}
+
+export async function updateModelSettings(settings) {
+  return request("/api/v1/model-settings", { method: "PUT", body: settings });
+}
+
 export async function listAgentSessions({ project = null, role = null } = {}) {
   const params = new URLSearchParams();
   if (project) params.set("project", project);

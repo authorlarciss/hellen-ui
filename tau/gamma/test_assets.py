@@ -119,6 +119,22 @@ def test_line_and_range_summary_controls() -> None:
     assert "role-extends" in panels
     assert "roleErrorText" in panels
     assert "problem?.status === 403" in panels
+    assert "getModelSettings" in api and "updateModelSettings" in api
+    assert "model-settings" in panels
+    assert "model-settings-form" in panels
+    assert "model-url" in panels
+    assert "model-name" in panels
+    assert "model-api-key" in panels
+    assert "model-api-key-clear" in panels
+    assert "model-timeout" in panels
+    assert "model-context-window" in panels
+    assert "model-max-output" in panels
+    assert "model-tokenizer" in panels
+    assert "model-tools" in panels
+    assert "model-settings-status" in panels
+    assert "restart_required" in panels
+    assert "api_key_set" in panels
+    assert "modelErrorText" in panels
     assert "archivePanel.handleRuntimeEvent" in read("app.js")
 
 
