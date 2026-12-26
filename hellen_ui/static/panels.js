@@ -4,6 +4,7 @@ import {
   approvalMetaLines,
   approveAgentApproval,
   blobUrl,
+  cancelSessionInbox,
   createAgentRangeSummary,
   createAgentSession,
   createRole,
@@ -22,6 +23,8 @@ import {
   listAgentSessions,
   listAgents,
   listEntities,
+  listSessionInbox,
+  queueSessionInbox,
   setAgentLineTip,
   streamAgentMessage,
   updateModelSettings,
@@ -356,6 +359,40 @@ export function dedupeApprovals(items = []) {
     map.set(item.id, { ...(map.get(item.id) ?? {}), ...item, id: item.id });
   }
   return [...map.values()];
+}
+
+export function dedupeInboxItems(items = []) {
+  const map = new Map();
+  for (const item of Array.isArray(items) ? items : []) {
+    if (!item || typeof item !== "object") continue;
+    const id = item.message_id ?? item.id;
+    if (!id) continue;
+    map.set(id, { ...(map.get(id) ?? {}), ...item, message_id: id });
+  }
+  return [...map.values()];
+}
+
+export function isUserInputStep(step) {
+  if (!step || typeof step !== "object") return false;
+  return (
+    step.kind === "user_input" ||
+    step.type === "user_input" ||
+    step.user_input != null ||
+    (step.message_id != null && step.tool_call == null && step.tool_result == null)
+  );
+}
+
+export function userInputStatusLabel(status) {
+  if (status === "queued") return "queued";
+  if (status === "cancelled") return "cancelled";
+  if (status === "delivered" || !status) return "injected";
+  return String(status);
+}
+
+export function newClientMessageId(prefix = "user-input") {
+  const uuid = globalThis.crypto?.randomUUID?.();
+  if (uuid) return `${prefix}-${uuid}`;
+  return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
 export function extractImageRefs(value) {
@@ -739,6 +776,9 @@ export class AgentPanel extends Panel {
     this.selectedApprovalId = null;
     this.approvalDetail = null;
     this.approvalsLoading = false;
+    this.inboxItems = [];
+    this.inboxSeq = 0;
+    this.inboxLoading = false;
     this.approvalsLoadSeq = 0;
     this.approvalDetailSeq = 0;
     this.approvalLimit = 20;
@@ -890,6 +930,7 @@ export class AgentPanel extends Panel {
       <div id="agent-messages" class="thread" aria-live="polite"></div>
       <div id="agent-error" class="error" hidden></div>
       <div class="composer-wrap">
+        <div id="agent-inbox" class="inbox-queue" hidden></div>
         <div id="agent-attachments" class="attachments" hidden></div>
         <div class="composer">
           <textarea id="agent-input" rows="2" disabled placeholder="Выбери разговор"></textarea>
@@ -1249,6 +1290,9 @@ export class AgentPanel extends Panel {
     this.lineTurns = [];
     this.allTurns = [];
     this.stepsByTurn = new Map();
+    this.inboxSeq += 1;
+    this.inboxItems = [];
+    this.renderInboxQueue();
     this.selected.clear();
     this.summarizing = false;
     this.syncRangeButton();
@@ -1268,6 +1312,7 @@ export class AgentPanel extends Panel {
       this.syncActivity();
     }
     void this.loadSessionDetail(id);
+    void this.loadInbox(id);
     this.flushQueuedSession();
   }
 
@@ -1668,7 +1713,8 @@ export class AgentPanel extends Panel {
     if (attachments) row.append(attachments);
 
     const steps = this.stepsByTurn.get(turn.id) ?? [];
-    if (steps.length > 0) row.append(this.toolStepsElement(steps));
+    const stepsEl = this.stepsElement(steps);
+    if (stepsEl) row.append(stepsEl);
 
     const siblings = this.allTurns.filter(
       (item) => item.parent_id === turn.parent_id && item.author === turn.author,
@@ -1863,6 +1909,199 @@ export class AgentPanel extends Panel {
     return box;
   }
 
+  userInputStepElement(step) {
+    const payload = step?.user_input ?? step?.step ?? step ?? {};
+    const rawStatus = payload.status ?? "delivered";
+    const statusLabel = userInputStatusLabel(rawStatus);
+    const row = document.createElement("article");
+    row.className = `user-input-step status-${rawStatus}`;
+    row.dataset.messageId = payload.message_id ?? payload.id ?? "";
+    const head = document.createElement("div");
+    head.className = "user-input-head";
+    const label = document.createElement("span");
+    label.className = "user-input-label";
+    label.textContent = "ввод пользователя";
+    const badgeNode = document.createElement("span");
+    badgeNode.className = `user-input-status status-${rawStatus}`;
+    badgeNode.textContent = statusLabel;
+    badgeNode.title = `status: ${rawStatus}`;
+    head.append(label, badgeNode);
+    if (payload.inbox_id || payload.message_id) {
+      const meta = document.createElement("span");
+      meta.className = "user-input-meta meta";
+      meta.textContent = payload.inbox_id
+        ? `inbox ${payload.inbox_id}`
+        : `message ${payload.message_id}`;
+      head.append(meta);
+    }
+    row.append(head);
+    const body = document.createElement("div");
+    body.className = "user-input-text";
+    body.textContent =
+      typeof payload.text === "string" && payload.text.trim()
+        ? payload.text
+        : payload.input != null
+          ? formatToolValue(payload.input)
+          : "—";
+    row.append(body);
+    const attachments = this.attachmentsElement(payload.attachments);
+    if (attachments) row.append(attachments);
+    return row;
+  }
+
+  stepsElement(steps) {
+    if (!Array.isArray(steps) || steps.length === 0) return null;
+    if (!steps.some((step) => isUserInputStep(step))) {
+      return this.toolStepsElement(steps);
+    }
+    const box = document.createElement("div");
+    box.className = "turn-steps";
+    let toolGroup = [];
+    const flushTools = () => {
+      if (toolGroup.length === 0) return;
+      box.append(this.toolStepsElement(toolGroup));
+      toolGroup = [];
+    };
+    for (const step of steps) {
+      if (isUserInputStep(step)) {
+        flushTools();
+        box.append(this.userInputStepElement(step));
+      } else {
+        toolGroup.push(step);
+      }
+    }
+    flushTools();
+    return box;
+  }
+
+  renderInboxQueue() {
+    const box = this.q("#agent-inbox");
+    if (!box) return;
+    const queued = this.inboxItems.filter(
+      (item) => item && item.status === "queued",
+    );
+    box.replaceChildren();
+    box.hidden = queued.length === 0;
+    if (queued.length === 0) return;
+    const head = document.createElement("div");
+    head.className = "inbox-head";
+    head.textContent = `в очереди: ${queued.length}`;
+    box.append(head);
+    for (const item of queued) {
+      const row = document.createElement("div");
+      row.className = "inbox-item";
+      row.dataset.messageId = item.message_id ?? "";
+      const text = document.createElement("span");
+      text.className = "inbox-text";
+      text.textContent =
+        typeof item.text === "string" && item.text.trim()
+          ? item.text
+          : item.input != null
+            ? formatToolValue(item.input)
+            : "(без текста)";
+      const badgeNode = document.createElement("span");
+      badgeNode.className = "inbox-status";
+      badgeNode.textContent = "queued";
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.className = "inbox-cancel";
+      cancel.textContent = "Отменить";
+      cancel.title = "Отменить queued-сообщение";
+      cancel.addEventListener("click", () => {
+        void this.cancelQueuedMessage(item.message_id);
+      });
+      row.append(text, badgeNode, cancel);
+      box.append(row);
+    }
+  }
+
+  async loadInbox(sessionId = this.current) {
+    if (!sessionId) {
+      this.inboxItems = [];
+      this.renderInboxQueue();
+      return;
+    }
+    const seq = ++this.inboxSeq;
+    this.inboxLoading = true;
+    try {
+      const payload = await listSessionInbox(sessionId, "queued");
+      if (seq !== this.inboxSeq || this.current !== sessionId) return;
+      this.inboxItems = dedupeInboxItems(payload?.items ?? payload?.inbox ?? []);
+      this.renderInboxQueue();
+    } catch (problem) {
+      if (seq !== this.inboxSeq || this.current !== sessionId) return;
+      if (problem?.status === 404 || problem?.code === "not_found") {
+        this.inboxItems = [];
+        this.renderInboxQueue();
+        return;
+      }
+      this.context?.status?.(`inbox недоступен: ${problem.message ?? problem}`);
+    } finally {
+      if (seq === this.inboxSeq) this.inboxLoading = false;
+    }
+  }
+
+  upsertInboxItem(item) {
+    if (!item) return;
+    const id = item.message_id ?? item.id;
+    if (!id) return;
+    this.inboxItems = dedupeInboxItems([
+      ...this.inboxItems,
+      { ...item, message_id: id, status: item.status ?? "queued" },
+    ]);
+  }
+
+  removeInboxItem(messageId) {
+    if (!messageId) return;
+    this.inboxItems = this.inboxItems.filter(
+      (item) => (item.message_id ?? item.id) !== messageId,
+    );
+  }
+
+  async queueUserMessage(text) {
+    if (!this.current) return;
+    const input = this.inputEl();
+    const attachments = this.attachmentRefs();
+    const messageId = newClientMessageId();
+    this.showError("");
+    try {
+      const payload = await queueSessionInbox(this.current, {
+        messageId,
+        text,
+        attachments,
+      });
+      const item = payload?.item ?? payload;
+      this.upsertInboxItem({
+        ...(item && typeof item === "object" ? item : {}),
+        message_id: item?.message_id ?? messageId,
+        text: item?.text ?? text,
+        attachments: item?.attachments ?? attachments,
+        status: "queued",
+      });
+      this.renderInboxQueue();
+      if (input) input.value = "";
+      this.resizeInput();
+      this.clearAttachments();
+      this.context?.status?.(`сообщение в очереди: ${messageId}`);
+    } catch (problem) {
+      this.showError(`Не удалось поставить в очередь: ${problem.message ?? problem}`);
+    }
+  }
+
+  async cancelQueuedMessage(messageId) {
+    if (!this.current || !messageId) return;
+    this.showError("");
+    try {
+      await cancelSessionInbox(this.current, messageId);
+      this.removeInboxItem(messageId);
+      this.renderInboxQueue();
+      this.context?.status?.(`queued-сообщение отменено: ${messageId}`);
+    } catch (problem) {
+      this.showError(`Отмена не удалась: ${problem.message ?? problem}`);
+      await this.loadInbox(this.current);
+    }
+  }
+
   toolValueDetails(label, value) {
     const details = document.createElement("details");
     details.className = "tool-payload";
@@ -1965,16 +2204,16 @@ export class AgentPanel extends Panel {
         this.sessionInfo = { ...(this.sessionInfo ?? {}), profile };
       }
       const stepEntries = await Promise.all(
-        lineTurns
-          .filter((turn) => turn.author === "agent")
-          .map(async (turn) => {
-            try {
-              const payload = await getAgentSteps(this.current, turn.id);
-              return [turn.id, payload.steps ?? []];
-            } catch {
-              return [turn.id, []];
-            }
-          }),
+        lineTurns.map(async (turn) => {
+          if (Array.isArray(turn.steps)) return [turn.id, turn.steps];
+          if (turn.author !== "agent") return [turn.id, []];
+          try {
+            const payload = await getAgentSteps(this.current, turn.id);
+            return [turn.id, payload.steps ?? []];
+          } catch {
+            return [turn.id, []];
+          }
+        }),
       );
       this.stepsByTurn = new Map(stepEntries);
       this.loading = false;
@@ -2155,13 +2394,17 @@ export class AgentPanel extends Panel {
       await this.createSession({ ...this.setup }, text);
       return;
     }
-    if (!this.current || this.busy) return;
+    if (!this.current) return;
     if (!text) return;
+    if (this.busy) {
+      await this.queueUserMessage(text);
+      return;
+    }
     const attachments = this.attachmentRefs();
 
     this.busy = true;
     this.syncRangeButton();
-    this.setComposer(false, "Агент отвечает…");
+    this.setComposer(true, "Агент отвечает… можно добавить в очередь");
     this.showError("");
     const messages = this.threadEl();
     let agentRow = null;
@@ -2281,6 +2524,15 @@ export class AgentPanel extends Panel {
           if (event.type === "user") {
             if (event.turn) messages.append(this.message(event.turn));
             ensureTyping();
+          } else if (event.type === "user_input") {
+            const step = event.user_input ?? event.step ?? event;
+            const messageId = step?.message_id ?? step?.id;
+            if (messageId) {
+              this.removeInboxItem(messageId);
+              this.renderInboxQueue();
+            }
+            messages.append(this.userInputStepElement(step));
+            ensureTyping();
           } else if (event.type === "delta") {
             ensureAgentRow();
             agentText.textContent += event.text;
@@ -2378,6 +2630,7 @@ export class AgentPanel extends Panel {
       this.resizeInput();
       this.clearAttachments();
       await this.loadTurns();
+      if (this.current) void this.loadInbox(this.current);
     } catch (problem) {
       this.showError(`Отправка не удалась: ${problem.message ?? problem}`);
       await this.loadTurns();
@@ -2913,6 +3166,41 @@ export class AgentPanel extends Panel {
   handleRuntimeEvent(event) {
     const type = event?.type;
     const data = event?.data ?? {};
+    if (type === "session.user_input.queued") {
+      if (data.session_id && data.session_id !== this.current) return;
+      if (!this.current) return;
+      this.upsertInboxItem({
+        ...data,
+        message_id: data.message_id ?? data.id,
+        status: data.status ?? "queued",
+      });
+      this.renderInboxQueue();
+      return;
+    }
+    if (type === "session.user_input.cancelled") {
+      if (data.session_id && data.session_id !== this.current) return;
+      const messageId = data.message_id ?? data.id;
+      if (messageId) this.removeInboxItem(messageId);
+      this.renderInboxQueue();
+      return;
+    }
+    if (type === "session.user_input.delivered") {
+      if (data.session_id && data.session_id !== this.current) return;
+      const ids = Array.isArray(data.message_ids) ? data.message_ids : [];
+      for (const id of ids) this.removeInboxItem(id);
+      const items = Array.isArray(data.items) ? data.items : [];
+      for (const item of items) {
+        if (item?.message_id) this.removeInboxItem(item.message_id);
+      }
+      this.renderInboxQueue();
+      if (this.current) this.scheduleTurnsReload();
+      return;
+    }
+    if (type === "session.user_input") {
+      if (data.session_id && data.session_id !== this.current) return;
+      if (this.current) this.scheduleTurnsReload();
+      return;
+    }
     if (type === "approval.created") {
       const approvalId = data.approval_id ?? data.id;
       if (!approvalId) return;

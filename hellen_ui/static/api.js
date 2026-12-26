@@ -176,6 +176,36 @@ export async function sendAgentMessage(sessionId, text, approvalId = null, attac
   });
 }
 
+export async function queueSessionInbox(
+  sessionId,
+  { messageId, text, attachments = [], inboxId = null } = {},
+) {
+  if (!messageId) throw new Error("messageId is required");
+  const body = { message_id: messageId, text };
+  if (inboxId) body.inbox_id = inboxId;
+  if (Array.isArray(attachments) && attachments.length > 0) body.attachments = attachments;
+  return request(`/api/v1/sessions/${encodeURIComponent(sessionId)}/inbox`, {
+    method: "POST",
+    body,
+  });
+}
+
+export async function listSessionInbox(sessionId, status = "queued") {
+  const params = new URLSearchParams();
+  if (status) params.set("status", status);
+  const suffix = params.toString();
+  return request(
+    `/api/v1/sessions/${encodeURIComponent(sessionId)}/inbox${suffix ? `?${suffix}` : ""}`,
+  );
+}
+
+export async function cancelSessionInbox(sessionId, messageId) {
+  return request(
+    `/api/v1/sessions/${encodeURIComponent(sessionId)}/inbox/${encodeURIComponent(messageId)}/cancel`,
+    { method: "POST", body: {} },
+  );
+}
+
 export async function getAgentApproval(approvalId) {
   return request(`/api/v1/approvals/${encodeURIComponent(approvalId)}`);
 }
@@ -309,6 +339,9 @@ export function mapStreamEvent(eventName, payload) {
   if (eventName === "message.tool_result") {
     return { ...payload, type: "tool_result" };
   }
+  if (eventName === "message.user_input") {
+    return { ...payload, type: "user_input" };
+  }
   return { ...payload, type: payload.type || eventName };
 }
 
@@ -379,6 +412,10 @@ export function subscribeRuntimeEvents(onEvent) {
     "approval.decided",
     "session.created",
     "session.message_sent",
+    "session.user_input.queued",
+    "session.user_input.delivered",
+    "session.user_input.cancelled",
+    "session.user_input",
     "agent.created",
     "agent.status",
     "agent.result",

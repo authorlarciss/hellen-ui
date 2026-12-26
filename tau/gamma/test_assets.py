@@ -317,6 +317,25 @@ def test_line_and_range_summary_controls() -> None:
     assert "approvalLimit" in panels
     assert "approvals-more" in panels
     assert "clearApprovalReason" in panels
+    assert "queueSessionInbox" in api and "queueSessionInbox" in panels
+    assert "listSessionInbox" in api and "listSessionInbox" in panels
+    assert "cancelSessionInbox" in api and "cancelSessionInbox" in panels
+    assert "message.user_input" in api
+    assert "session.user_input.queued" in api
+    assert "session.user_input.delivered" in api
+    assert "session.user_input.cancelled" in api
+    assert "agent-inbox" in panels
+    assert "inbox-queue" in panels
+    assert "user-input-step" in panels
+    assert "user-input-status" in panels
+    assert "queueUserMessage" in panels
+    assert "cancelQueuedMessage" in panels
+    assert "loadInbox" in panels
+    assert "isUserInputStep" in panels
+    assert "userInputStatusLabel" in panels
+    assert "dedupeInboxItems" in panels
+    assert "stepsElement" in panels
+    assert "inbox-cancel" in read("style.css")
     assert "agent-approval" in panels
     assert "showApproval" in panels
     assert "resolveToolPresentation" in panels

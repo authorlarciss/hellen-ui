@@ -34,6 +34,9 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 b"event: approval.created\n"
                 b'data: {"event_id":"evt-1","type":"approval.created",'
                 b'"data":{"approval_id":"approval_1"}}\n\n'
+                b"event: session.user_input.queued\n"
+                b'data: {"event_id":"evt-2","type":"session.user_input.queued",'
+                b'"data":{"session_id":"s-1","message_id":"m1","status":"queued"}}\n\n'
             )
             self._stream(payload)
             return
@@ -215,6 +218,37 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 },
             )
             return
+        if path == "/api/v1/sessions/s-1/inbox":
+            status = "queued"
+            self._json(
+                200,
+                {
+                    "session_id": "s-1",
+                    "items": [
+                        {
+                            "id": "m1",
+                            "message_id": "m1",
+                            "session_id": "s-1",
+                            "status": status,
+                            "actor": "user",
+                            "text": "queued input",
+                            "attachments": [],
+                        }
+                    ],
+                    "inbox": [
+                        {
+                            "id": "m1",
+                            "message_id": "m1",
+                            "session_id": "s-1",
+                            "status": status,
+                            "actor": "user",
+                            "text": "queued input",
+                            "attachments": [],
+                        }
+                    ],
+                },
+            )
+            return
         if path == "/api/v1/sessions/s-1/steps":
             self._json(
                 200,
@@ -236,7 +270,18 @@ class FakeRuntime(BaseHTTPRequestHandler):
                                 "error_code": "phase_partial",
                                 "output": {"total": 1},
                             },
-                        }
+                        },
+                        {
+                            "kind": "user_input",
+                            "iteration": 2,
+                            "status": "delivered",
+                            "message_id": "m1",
+                            "inbox_id": "i1",
+                            "actor": "user",
+                            "text": "injected input",
+                            "input": None,
+                            "attachments": [],
+                        },
                     ],
                 },
             )
@@ -290,6 +335,10 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 b"event: message.start\n"
                 b'data: {"type":"message.start","turn":{"id":"t-1","author":"user",'
                 b'"text":"hello"}}\n\n'
+                b"event: message.user_input\n"
+                b'data: {"type":"message.user_input","kind":"user_input","message_id":"m1",'
+                b'"status":"delivered","text":"injected input","step":{"kind":"user_input",'
+                b'"message_id":"m1","text":"injected input"}}\n\n'
                 b"event: message.delta\n"
                 b'data: {"type":"message.delta","text":"echo: "}\n\n'
                 b"event: message.tool_call\n"
@@ -310,6 +359,31 @@ class FakeRuntime(BaseHTTPRequestHandler):
             return
         if path == "/api/v1/entities":
             self._json(405, {"code": "readonly", "message": "archive readonly"})
+            return
+        if path == "/api/v1/sessions/s-1/inbox":
+            message_id = body.get("message_id")
+            inbox_payload = {
+                "id": message_id,
+                "message_id": message_id,
+                "session_id": "s-1",
+                "status": "queued",
+                "actor": "user",
+                "text": body.get("text"),
+                "attachments": body.get("attachments", []),
+            }
+            self._json(201, {**inbox_payload, "item": dict(inbox_payload)})
+            return
+        if path == "/api/v1/sessions/s-1/inbox/m1/cancel":
+            self._json(
+                200,
+                {
+                    "id": "m1",
+                    "message_id": "m1",
+                    "session_id": "s-1",
+                    "status": "cancelled",
+                    "item": {"message_id": "m1", "status": "cancelled"},
+                },
+            )
             return
         if path == "/api/v1/blobs":
             if body.get("media_type") == "bad/type":
@@ -593,6 +667,8 @@ def test_runtime_sessions_and_chat_proxy(ui: Any) -> None:
     steps = json.loads(body)["steps"]
     assert steps[0]["status"] == "partial"
     assert steps[0]["error_code"] == "phase_partial"
+    assert steps[1]["kind"] == "user_input"
+    assert steps[1]["message_id"] == "m1"
     assert FakeRuntime.seen[-1][0].endswith("/api/v1/sessions/s-1/steps?turn_id=t-2")
 
     status, _, body = get(port, "/api/v1/agents")
@@ -681,11 +757,13 @@ def test_runtime_stream_and_events_proxy(ui: Any) -> None:
     assert "description_source" in body
     assert "partial" in body
     assert "error_code" in body
+    assert "message.user_input" in body
 
     status, headers, events_body = get(port, "/api/v1/events")
     assert status == 200
     assert headers["X-Hellen-Api"] == "1"
     assert b"event: approval.created" in events_body
+    assert b"event: session.user_input.queued" in events_body
 
 
 def test_roles_line_and_range_summaries(ui: Any) -> None:
@@ -823,6 +901,27 @@ def test_blob_upload_download_and_message_attachments(ui: Any) -> None:
     )
     assert status == 200
     assert FakeRuntime.posts[-1]["body"]["attachments"][0]["sha256"] == uploaded["sha256"]
+
+
+def test_inbox_proxy(ui: Any) -> None:
+    server, _ = ui
+    port = server.server_address[1]
+
+    status, _, body = get(port, "/api/v1/sessions/s-1/inbox?status=queued")
+    assert status == 200
+    assert json.loads(body)["items"][0]["message_id"] == "m1"
+
+    status, _, body = post(
+        port,
+        "/api/v1/sessions/s-1/inbox",
+        {"message_id": "m2", "text": "queue me"},
+    )
+    assert status == 201
+    assert json.loads(body)["status"] == "queued"
+
+    status, _, body = post(port, "/api/v1/sessions/s-1/inbox/m1/cancel", {})
+    assert status == 200
+    assert json.loads(body)["status"] == "cancelled"
 
 
 def test_readonly_and_unknown(ui: Any) -> None:

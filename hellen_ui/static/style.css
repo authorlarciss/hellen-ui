@@ -1278,3 +1278,76 @@ body:not(.agent-mode) .composer-wrap { display: none; }
 }
 .model-cost-warning { color: var(--warn); }
 #model-description-state[data-configured="true"] { color: var(--warn); }
+
+/* ── User-input steps (ADR-0011) и очередь composer ─────────────────── */
+.turn-steps { display: grid; gap: 6px; min-width: 0; }
+.user-input-step {
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-sm);
+  padding: 7px 9px;
+  background: #131c27;
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.user-input-step.status-queued { border-left-color: var(--warn); background: #1b170e; }
+.user-input-step.status-cancelled { border-left-color: var(--bad); background: var(--bad-soft); }
+.user-input-head { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.user-input-label {
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.user-input-status {
+  border: 1px solid var(--line);
+  border-radius: var(--pill);
+  padding: 1px 7px;
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  background: var(--panel);
+}
+.user-input-status.status-delivered,
+.user-input-status.status-injected { color: var(--good); border-color: var(--good-line); }
+.user-input-status.status-queued { color: var(--warn); border-color: var(--warn-line); }
+.user-input-status.status-cancelled { color: var(--bad); border-color: var(--bad-line); }
+.user-input-meta { color: var(--faint); font-size: 10px; overflow-wrap: anywhere; }
+.user-input-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; color: #dbe9fb; }
+.inbox-queue {
+  display: grid;
+  gap: 5px;
+  border: 1px dashed var(--warn-line);
+  border-radius: var(--radius-sm);
+  padding: 7px 9px;
+  background: #1b170e;
+}
+.inbox-head { color: var(--warn); font-size: 10px; font-weight: 700; letter-spacing: 0.05em; }
+.inbox-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  min-width: 0;
+}
+.inbox-text { overflow-wrap: anywhere; white-space: pre-wrap; color: var(--text); }
+.inbox-status {
+  color: var(--warn);
+  border: 1px solid var(--warn-line);
+  border-radius: var(--pill);
+  padding: 1px 6px;
+  font-size: 9px;
+  text-transform: uppercase;
+}
+.inbox-cancel {
+  border: 1px solid var(--line);
+  border-radius: var(--pill);
+  background: var(--panel-2);
+  color: var(--muted);
+  padding: 2px 7px;
+  font-size: 10px;
+}
+.inbox-cancel:hover { color: var(--bad); border-color: var(--bad-line); }

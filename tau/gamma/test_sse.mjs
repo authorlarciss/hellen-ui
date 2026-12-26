@@ -7,6 +7,7 @@ import {
   approvalMetaLines,
   approveAgentApproval,
   blobUrl,
+  cancelSessionInbox,
   createRole,
   debounce,
   denyAgentApproval,
@@ -14,7 +15,9 @@ import {
   getModelSettings,
   listAgentApprovals,
   listAgents,
+  listSessionInbox,
   mapStreamEvent,
+  queueSessionInbox,
   normalizeRuntimeEvent,
   streamAgentMessage,
   subscribeRuntimeEvents,
@@ -26,6 +29,9 @@ import {
   capabilityLabel,
   contextModeLabel,
   dedupeApprovals,
+  dedupeInboxItems,
+  isUserInputStep,
+  newClientMessageId,
   effectiveSessionProfile,
   entityKindLabel,
   extractImageRefs,
@@ -38,6 +44,7 @@ import {
   resolveToolPresentation,
   resolveToolStatus,
   sessionLabel,
+  userInputStatusLabel,
   sessionMeta,
   timeLabel,
   truncateText,
@@ -137,13 +144,25 @@ test("subscribeRuntimeEvents unwraps runtime envelopes and closes", () => {
       type: "session.message_sent",
       data: { session_id: "s1" },
     });
+    source.emit("session.user_input.queued", {
+      event_id: "evt-5",
+      type: "session.user_input.queued",
+      data: { session_id: "s1", message_id: "m1", status: "queued" },
+    });
 
     assert.deepEqual(
       received.map((event) => event.type),
-      ["approval.created", "agent.created", "agent.result", "session.message_sent"],
+      [
+        "approval.created",
+        "agent.created",
+        "agent.result",
+        "session.message_sent",
+        "session.user_input.queued",
+      ],
     );
     assert.equal(received[0].data.approval_id, "a1");
     assert.equal(received[2].data.result.text, "done");
+    assert.equal(received[4].data.message_id, "m1");
     close();
     assert.equal(source.closed, true);
   } finally {
@@ -664,4 +683,97 @@ test("dedupeApprovals merges duplicates and drops invalid items", () => {
     { id: "a1", status: "approved", tool_name: "archive", decided_by: "user:x" },
     { id: "a2", status: "denied" },
   ]);
+});
+
+
+test("mapStreamEvent maps message.user_input", () => {
+  const event = mapStreamEvent("message.user_input", {
+    type: "message.user_input",
+    kind: "user_input",
+    session_id: "s1",
+    message_id: "m1",
+    text: "injected input",
+    status: "delivered",
+    step: { kind: "user_input", message_id: "m1", text: "injected input" },
+  });
+  assert.equal(event.type, "user_input");
+  assert.equal(event.message_id, "m1");
+  assert.equal(event.user_input ?? event.step?.message_id, "m1");
+});
+
+test("inbox API client queues, lists and cancels input", async () => {
+  const previousFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, options });
+    if (url.includes("/inbox?status=queued")) {
+      return new Response(
+        JSON.stringify({
+          session_id: "s1",
+          items: [{ message_id: "m1", status: "queued", text: "later" }],
+          inbox: [],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    if (url.endsWith("/inbox/m1/cancel")) {
+      return new Response(
+        JSON.stringify({ message_id: "m1", status: "cancelled" }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        message_id: "m2",
+        status: "queued",
+        item: { message_id: "m2", status: "queued" },
+      }),
+      { status: 201, headers: { "Content-Type": "application/json" } },
+    );
+  };
+  try {
+    const queued = await queueSessionInbox("s1", {
+      messageId: "m2",
+      text: "queue me",
+      attachments: [{ sha256: "a".repeat(64), media_type: "image/png", size: 2 }],
+    });
+    assert.equal(queued.status, "queued");
+    const listed = await listSessionInbox("s1", "queued");
+    assert.equal(listed.items[0].message_id, "m1");
+    const cancelled = await cancelSessionInbox("s1", "m1");
+    assert.equal(cancelled.status, "cancelled");
+    assert.equal(calls[0].url, "/api/v1/sessions/s1/inbox");
+    assert.equal(calls[0].options.method, "POST");
+    const body = JSON.parse(calls[0].options.body);
+    assert.equal(body.message_id, "m2");
+    assert.equal(body.attachments[0].size, 2);
+    assert.equal(calls[1].url, "/api/v1/sessions/s1/inbox?status=queued");
+    assert.equal(calls[2].url, "/api/v1/sessions/s1/inbox/m1/cancel");
+    assert.equal(calls[2].options.method, "POST");
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("user input helpers normalize queued/injected/cancelled and dedupe", () => {
+  assert.equal(isUserInputStep({ kind: "user_input" }), true);
+  assert.equal(isUserInputStep({ type: "user_input" }), true);
+  assert.equal(isUserInputStep({ tool_call: { id: "c1" }, tool_result: {} }), false);
+  assert.equal(userInputStatusLabel("queued"), "queued");
+  assert.equal(userInputStatusLabel("delivered"), "injected");
+  assert.equal(userInputStatusLabel("cancelled"), "cancelled");
+  assert.equal(userInputStatusLabel(undefined), "injected");
+  assert.deepEqual(
+    dedupeInboxItems([
+      { message_id: "m1", status: "queued", text: "a" },
+      { message_id: "m1", status: "delivered", text: "b" },
+      { id: "m2", status: "queued" },
+      { status: "queued" },
+    ]),
+    [
+      { message_id: "m1", status: "delivered", text: "b" },
+      { id: "m2", message_id: "m2", status: "queued" },
+    ],
+  );
+  assert.match(newClientMessageId(), /^user-input-/);
 });
