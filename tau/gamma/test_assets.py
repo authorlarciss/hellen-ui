@@ -336,6 +336,21 @@ def test_line_and_range_summary_controls() -> None:
     assert "dedupeInboxItems" in panels
     assert "stepsElement" in panels
     assert "inbox-cancel" in read("style.css")
+    assert "listSessionParticipants" in api and "listSessionParticipants" in panels
+    assert "session-participants" in panels
+    assert "participant-item" in panels
+    assert "participant-status" in panels
+    assert "participant-id" in panels
+    assert "agent-mention" in panels
+    assert "mentionPayload" in panels
+    assert "participantDisplayName" in panels
+    assert "normalizeParticipants" in panels
+    assert "effectiveParticipants" in panels
+    assert "message-target" in panels
+    assert "message-sender-id" in panels
+    assert "clearMention" in panels
+    assert "status-disabled" in read("style.css")
+    assert "mention-pick" in read("style.css")
     assert "agent-approval" in panels
     assert "showApproval" in panels
     assert "resolveToolPresentation" in panels

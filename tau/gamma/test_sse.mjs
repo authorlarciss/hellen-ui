@@ -16,6 +16,7 @@ import {
   listAgentApprovals,
   listAgents,
   listSessionInbox,
+  listSessionParticipants,
   mapStreamEvent,
   queueSessionInbox,
   normalizeRuntimeEvent,
@@ -32,6 +33,7 @@ import {
   dedupeInboxItems,
   isUserInputStep,
   newClientMessageId,
+  effectiveParticipants,
   effectiveSessionProfile,
   entityKindLabel,
   extractImageRefs,
@@ -40,6 +42,8 @@ import {
   formatModelTools,
   isSessionKind,
   normalizeDescriptionSource,
+  normalizeParticipants,
+  participantDisplayName,
   resolveToolErrorCode,
   resolveToolPresentation,
   resolveToolStatus,
@@ -149,6 +153,11 @@ test("subscribeRuntimeEvents unwraps runtime envelopes and closes", () => {
       type: "session.user_input.queued",
       data: { session_id: "s1", message_id: "m1", status: "queued" },
     });
+    source.emit("session.participant_added", {
+      event_id: "evt-6",
+      type: "session.participant_added",
+      data: { session_id: "s1", participant: { participant_id: "alice" } },
+    });
 
     assert.deepEqual(
       received.map((event) => event.type),
@@ -158,6 +167,7 @@ test("subscribeRuntimeEvents unwraps runtime envelopes and closes", () => {
         "agent.result",
         "session.message_sent",
         "session.user_input.queued",
+        "session.participant_added",
       ],
     );
     assert.equal(received[0].data.approval_id, "a1");
@@ -776,4 +786,72 @@ test("user input helpers normalize queued/injected/cancelled and dedupe", () => 
     ],
   );
   assert.match(newClientMessageId(), /^user-input-/);
+});
+
+
+test("participant helpers normalize roster and fallback implicit user", () => {
+  const normalized = normalizeParticipants({
+    participants: [
+      { participant_id: "user", kind: "user", display_name: "User", implicit: true },
+      { participant_id: "alice", kind: "agent", display_name: "Alice", status: "active" },
+      { participant_id: "bob", kind: "agent", display_name: "Bob", status: "disabled" },
+    ],
+  });
+  assert.equal(normalized.length, 3);
+  assert.equal(normalized[2].status, "disabled");
+  assert.equal(participantDisplayName(normalized, "alice", "fallback"), "Alice");
+  assert.equal(participantDisplayName(normalized, "missing", "fallback"), "fallback");
+  assert.deepEqual(effectiveParticipants({ items: [] }, { participants: [] }), [
+    {
+      participant_id: "user",
+      id: "user",
+      kind: "user",
+      display_name: "User",
+      status: "active",
+      implicit: true,
+    },
+  ]);
+  const fromSession = effectiveParticipants(null, {
+    participants: [{ participant_id: "s-user", kind: "user", display_name: "S" }],
+  });
+  assert.equal(fromSession[0].participant_id, "s-user");
+});
+
+test("participants API and mention payload in stream request", async () => {
+  const previousFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, options });
+    if (url.includes("/participants")) {
+      return new Response(
+        JSON.stringify({
+          session_id: "s1",
+          participants: [
+            { participant_id: "user", kind: "user", display_name: "User", implicit: true },
+            { participant_id: "alice", kind: "agent", display_name: "Alice", status: "active" },
+            { participant_id: "bob", kind: "agent", display_name: "Bob", status: "disabled" },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    return new Response(
+      'event: message.done\ndata: {"type":"message.done","turn":{"id":"t2","author":"agent","text":"ok"},"frame_id":"f"}\n\n',
+      { status: 200, headers: { "Content-Type": "text/event-stream" } },
+    );
+  };
+  try {
+    const payload = await listSessionParticipants("s1");
+    assert.equal(payload.participants.length, 3);
+    assert.equal(calls[0].url, "/api/v1/sessions/s1/participants");
+    await streamAgentMessage("s1", "hello", () => {}, {
+      participantId: "alice",
+      targetParticipantId: "alice",
+    });
+    const body = JSON.parse(calls[1].options.body);
+    assert.equal(body.participant_id, "alice");
+    assert.equal(body.target_participant_id, "alice");
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
 });

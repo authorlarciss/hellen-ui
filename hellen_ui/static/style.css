@@ -1351,3 +1351,68 @@ body:not(.agent-mode) .composer-wrap { display: none; }
   font-size: 10px;
 }
 .inbox-cancel:hover { color: var(--bad); border-color: var(--bad-line); }
+
+/* ── Multi-agent participants / @mentions ───────────────────────────── */
+.participant-list { display: grid; gap: 6px; }
+.participant-item {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  border: 1px solid var(--line-soft);
+  border-left: 3px solid var(--accent-line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  padding: 6px 8px;
+  font-size: 11px;
+  min-width: 0;
+}
+.participant-item.agent { border-left-color: var(--good-line); }
+.participant-item.disabled { opacity: 0.65; border-left-color: var(--bad-line); }
+.participant-name { font-weight: 650; color: var(--text); overflow-wrap: anywhere; }
+.participant-id { color: var(--muted); font-family: var(--mono); font-size: 10px; overflow-wrap: anywhere; }
+.participant-kind, .participant-implicit {
+  color: var(--faint);
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.participant-status {
+  margin-left: auto;
+  border: 1px solid var(--good-line);
+  border-radius: var(--pill);
+  padding: 1px 6px;
+  font-size: 9px;
+  text-transform: uppercase;
+  color: var(--good);
+}
+.participant-status.status-disabled { color: var(--bad); border-color: var(--bad-line); background: var(--bad-soft); }
+.mention-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: 1px solid var(--line);
+  border-radius: var(--pill);
+  padding: 2px 4px 2px 7px;
+  color: var(--accent);
+  background: var(--panel-2);
+  font-size: 11px;
+}
+.mention-pick select {
+  max-width: 150px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 11px;
+  padding: 1px 2px;
+}
+.message-sender-id { margin-left: 0; }
+.message-target {
+  color: var(--accent);
+  font-size: 10px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--pill);
+  padding: 1px 6px;
+  overflow-wrap: anywhere;
+}
+.message-target[title] { cursor: help; }

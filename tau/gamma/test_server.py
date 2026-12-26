@@ -190,12 +190,21 @@ class FakeRuntime(BaseHTTPRequestHandler):
                         "architecture": "agent.v1",
                     },
                     "turns": [
-                        {"id": "t-1", "author": "user", "text": "hello", "created_at": "now"},
+                        {
+                            "id": "t-1",
+                            "author": "user",
+                            "text": "hello",
+                            "created_at": "now",
+                            "sender_participant_id": "user",
+                            "target_participant_id": "alice",
+                        },
                         {
                             "id": "t-2",
                             "author": "agent",
                             "text": "echo: hello",
                             "created_at": "now",
+                            "sender_participant_id": "agent",
+                            "target_participant_id": "user",
                         },
                     ],
                 },
@@ -215,6 +224,37 @@ class FakeRuntime(BaseHTTPRequestHandler):
                             "created_at": "now",
                         },
                     ],
+                },
+            )
+            return
+        if path == "/api/v1/sessions/s-1/participants":
+            self._json(
+                200,
+                {
+                    "session_id": "s-1",
+                    "participants": [
+                        {
+                            "participant_id": "user",
+                            "kind": "user",
+                            "display_name": "User",
+                            "status": "active",
+                            "implicit": True,
+                        },
+                        {
+                            "participant_id": "alice",
+                            "kind": "agent",
+                            "display_name": "Alice",
+                            "status": "active",
+                            "role_id": "role-assistant",
+                        },
+                        {
+                            "participant_id": "bob",
+                            "kind": "agent",
+                            "display_name": "Bob",
+                            "status": "disabled",
+                        },
+                    ],
+                    "items": [],
                 },
             )
             return
@@ -359,6 +399,37 @@ class FakeRuntime(BaseHTTPRequestHandler):
             return
         if path == "/api/v1/entities":
             self._json(405, {"code": "readonly", "message": "archive readonly"})
+            return
+        if path == "/api/v1/sessions/s-1/participants":
+            self._json(
+                200,
+                {
+                    "session_id": "s-1",
+                    "participants": [
+                        {
+                            "participant_id": "user",
+                            "kind": "user",
+                            "display_name": "User",
+                            "status": "active",
+                            "implicit": True,
+                        },
+                        {
+                            "participant_id": "alice",
+                            "kind": "agent",
+                            "display_name": "Alice",
+                            "status": "active",
+                            "role_id": "role-assistant",
+                        },
+                        {
+                            "participant_id": "bob",
+                            "kind": "agent",
+                            "display_name": "Bob",
+                            "status": "disabled",
+                        },
+                    ],
+                    "items": [],
+                },
+            )
             return
         if path == "/api/v1/sessions/s-1/inbox":
             message_id = body.get("message_id")
@@ -906,6 +977,18 @@ def test_blob_upload_download_and_message_attachments(ui: Any) -> None:
 def test_inbox_proxy(ui: Any) -> None:
     server, _ = ui
     port = server.server_address[1]
+
+    status, _, body = get(port, "/api/v1/sessions/s-1/participants")
+    assert status == 200
+    participants = json.loads(body)["participants"]
+    assert [item["participant_id"] for item in participants] == ["user", "alice", "bob"]
+    assert participants[2]["status"] == "disabled"
+
+    status, _, body = get(port, "/api/v1/sessions/s-1/history")
+    assert status == 200
+    turns = json.loads(body)["turns"]
+    assert turns[0]["sender_participant_id"] == "user"
+    assert turns[0]["target_participant_id"] == "alice"
 
     status, _, body = get(port, "/api/v1/sessions/s-1/inbox?status=queued")
     assert status == 200

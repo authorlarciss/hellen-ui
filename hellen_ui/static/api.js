@@ -119,6 +119,15 @@ export async function getAgentSession(sessionId) {
   return request(`/api/v1/sessions/${encodeURIComponent(sessionId)}`);
 }
 
+export async function listSessionParticipants(sessionId, includeImplicit = true) {
+  const params = new URLSearchParams();
+  if (!includeImplicit) params.set("include_implicit", "0");
+  const suffix = params.toString();
+  return request(
+    `/api/v1/sessions/${encodeURIComponent(sessionId)}/participants${suffix ? `?${suffix}` : ""}`,
+  );
+}
+
 export async function listAgentRoles() {
   return request("/api/v1/roles");
 }
@@ -166,10 +175,18 @@ export function blobUrl(sha256) {
   return `/api/v1/blobs/${encodeURIComponent(sha256)}`;
 }
 
-export async function sendAgentMessage(sessionId, text, approvalId = null, attachments = []) {
+export async function sendAgentMessage(
+  sessionId,
+  text,
+  approvalId = null,
+  attachments = [],
+  { participantId = null, targetParticipantId = null } = {},
+) {
   const body = { text };
   if (approvalId !== null) body.approval_id = approvalId;
   if (attachments.length > 0) body.attachments = attachments;
+  if (participantId) body.participant_id = participantId;
+  if (targetParticipantId) body.target_participant_id = targetParticipantId;
   return request(`/api/v1/sessions/${encodeURIComponent(sessionId)}/messages`, {
     method: "POST",
     body,
@@ -178,12 +195,21 @@ export async function sendAgentMessage(sessionId, text, approvalId = null, attac
 
 export async function queueSessionInbox(
   sessionId,
-  { messageId, text, attachments = [], inboxId = null } = {},
+  {
+    messageId,
+    text,
+    attachments = [],
+    inboxId = null,
+    participantId = null,
+    targetParticipantId = null,
+  } = {},
 ) {
   if (!messageId) throw new Error("messageId is required");
   const body = { message_id: messageId, text };
   if (inboxId) body.inbox_id = inboxId;
   if (Array.isArray(attachments) && attachments.length > 0) body.attachments = attachments;
+  if (participantId) body.participant_id = participantId;
+  if (targetParticipantId) body.target_participant_id = targetParticipantId;
   return request(`/api/v1/sessions/${encodeURIComponent(sessionId)}/inbox`, {
     method: "POST",
     body,
@@ -349,11 +375,13 @@ export async function streamAgentMessage(
   sessionId,
   text,
   onEvent,
-  { approvalId = null, attachments = [] } = {},
+  { approvalId = null, attachments = [], participantId = null, targetParticipantId = null } = {},
 ) {
   const body = { text };
   if (approvalId !== null) body.approval_id = approvalId;
   if (attachments.length > 0) body.attachments = attachments;
+  if (participantId) body.participant_id = participantId;
+  if (targetParticipantId) body.target_participant_id = targetParticipantId;
   const response = await fetch(
     `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages/stream`,
     {
@@ -416,6 +444,8 @@ export function subscribeRuntimeEvents(onEvent) {
     "session.user_input.delivered",
     "session.user_input.cancelled",
     "session.user_input",
+    "session.participant_added",
+    "session.participant_updated",
     "agent.created",
     "agent.status",
     "agent.result",

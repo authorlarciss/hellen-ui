@@ -24,6 +24,7 @@ import {
   listAgents,
   listEntities,
   listSessionInbox,
+  listSessionParticipants,
   queueSessionInbox,
   setAgentLineTip,
   streamAgentMessage,
@@ -339,6 +340,58 @@ export function resolveToolErrorCode({ step = null, call = null, result = null, 
       result?.error_code,
     ) || null
   );
+}
+
+export function normalizeParticipants(input) {
+  const raw = Array.isArray(input)
+    ? input
+    : input?.participants ?? input?.items ?? input?.participants_by_id ?? input?.by_id ?? [];
+  const values = Array.isArray(raw) ? raw : Object.values(raw ?? {});
+  const map = new Map();
+  for (const item of values) {
+    if (!item || typeof item !== "object") continue;
+    const id = item.participant_id ?? item.id;
+    if (!id) continue;
+    const status = item.status === "disabled" ? "disabled" : "active";
+    map.set(id, {
+      ...item,
+      participant_id: String(id),
+      id: String(id),
+      kind: item.kind === "user" ? "user" : item.kind === "agent" ? "agent" : String(item.kind ?? "agent"),
+      display_name: String(item.display_name ?? id),
+      status,
+      implicit: Boolean(item.implicit),
+    });
+  }
+  return [...map.values()];
+}
+
+export function effectiveParticipants(input, session = null) {
+  const direct = normalizeParticipants(input);
+  if (direct.length > 0) return direct;
+  const fromSession = normalizeParticipants(session?.participants ?? session?.participants_by_id ?? null);
+  if (fromSession.length > 0) return fromSession;
+  return [
+    {
+      participant_id: "user",
+      id: "user",
+      kind: "user",
+      display_name: "User",
+      status: "active",
+      implicit: true,
+    },
+  ];
+}
+
+export function participantDisplayName(participants, participantId, fallback = null) {
+  if (!participantId) return fallback ?? "";
+  const list = Array.isArray(participants) ? participants : [];
+  const found = list.find((item) => (item.participant_id ?? item.id) === participantId);
+  if (found?.display_name) return found.display_name;
+  if (fallback) return fallback;
+  if (participantId === "user") return "User";
+  if (participantId === "agent") return "agent";
+  return String(participantId);
 }
 
 export function capabilityLabel(item) {
@@ -779,6 +832,9 @@ export class AgentPanel extends Panel {
     this.inboxItems = [];
     this.inboxSeq = 0;
     this.inboxLoading = false;
+    this.participants = [];
+    this.participantsSeq = 0;
+    this.mentionParticipantId = "";
     this.approvalsLoadSeq = 0;
     this.approvalDetailSeq = 0;
     this.approvalLimit = 20;
@@ -872,6 +928,14 @@ export class AgentPanel extends Panel {
           </div>
           <div id="session-params" class="param-rows"></div>
         </section>
+        <section class="params-section chat-only" id="session-participants-section">
+          <div class="params-head">
+            <h3>Участники</h3>
+            <span id="participants-count" class="pill">0</span>
+            <button type="button" id="participants-refresh" class="icon-btn" title="Обновить участников">⟳</button>
+          </div>
+          <div id="session-participants" class="participant-list"></div>
+        </section>
         <section class="params-section chat-only" id="session-profile-section">
           <div class="params-head">
             <h3>Профиль сессии</h3>
@@ -941,6 +1005,10 @@ export class AgentPanel extends Panel {
                 <span aria-hidden="true">＋</span>
                 <span class="sr-only">Прикрепить изображение</span>
               </label>
+              <label class="mention-pick" id="agent-mention-wrap" title="Упомянуть агента" hidden>
+                <span aria-hidden="true">@</span>
+                <select id="agent-mention" aria-label="Упомянуть агента"></select>
+              </label>
             </div>
             <span id="context-pill" class="composer-stats" hidden>контекст</span>
             <button id="agent-send" class="send" type="button" disabled aria-label="Отправить">→</button>
@@ -985,6 +1053,17 @@ export class AgentPanel extends Panel {
     this.q("#params-refresh").addEventListener("click", () => {
       void this.refreshParams();
     });
+    this.q("#participants-refresh").addEventListener("click", () => {
+      void this.loadParticipants();
+    });
+    this.q("#agent-mention").addEventListener("change", (event) => {
+      const value = event.target.value;
+      const selected = this.participants.find(
+        (item) => item.participant_id === value && item.status !== "disabled",
+      );
+      this.mentionParticipantId = selected ? value : "";
+      event.target.value = this.mentionParticipantId;
+    });
     this.q("#approvals-refresh").addEventListener("click", () => {
       void this.loadApprovals();
     });
@@ -1007,6 +1086,7 @@ export class AgentPanel extends Panel {
     await this.loadRoleOptions();
     await this.loadSessions();
     await this.loadAgents();
+    if (this.current) await this.loadParticipants(this.current);
   }
 
   /* Composer */
@@ -1252,6 +1332,7 @@ export class AgentPanel extends Panel {
     if (!this.current) return;
     await this.loadSessions();
     await this.loadSessionDetail(this.current);
+    await this.loadParticipants(this.current);
   }
 
   async loadSessionDetail(id) {
@@ -1263,6 +1344,11 @@ export class AgentPanel extends Panel {
       if (index >= 0) this.sessions[index] = { ...this.sessions[index], ...detail, id };
       this.renderHead();
       this.renderParams();
+      if (Array.isArray(detail.participants) && this.participants.length === 0) {
+        this.participants = effectiveParticipants(detail.participants, this.sessionInfo);
+        this.renderParticipants();
+        this.renderMentionOptions();
+      }
     } catch {
       // список сессий уже дал базовые поля; детали — необязательны
     }
@@ -1293,6 +1379,11 @@ export class AgentPanel extends Panel {
     this.inboxSeq += 1;
     this.inboxItems = [];
     this.renderInboxQueue();
+    this.participantsSeq += 1;
+    this.participants = effectiveParticipants(this.sessionInfo?.participants ?? null, this.sessionInfo);
+    this.mentionParticipantId = "";
+    this.renderParticipants();
+    this.renderMentionOptions();
     this.selected.clear();
     this.summarizing = false;
     this.syncRangeButton();
@@ -1313,6 +1404,7 @@ export class AgentPanel extends Panel {
     }
     void this.loadSessionDetail(id);
     void this.loadInbox(id);
+    void this.loadParticipants(id);
     this.flushQueuedSession();
   }
 
@@ -1694,11 +1786,38 @@ export class AgentPanel extends Panel {
     }
     const authorEl = document.createElement("span");
     authorEl.className = "author";
-    authorEl.textContent = author === "user" ? "вы" : "агент";
+    const fallbackAuthor = author === "user" ? "вы" : "агент";
+    const senderId =
+      typeof turn.sender_participant_id === "string" && turn.sender_participant_id.trim()
+        ? turn.sender_participant_id
+        : null;
+    const targetId =
+      typeof turn.target_participant_id === "string" && turn.target_participant_id.trim()
+        ? turn.target_participant_id
+        : null;
+    authorEl.textContent = senderId
+      ? participantDisplayName(this.participants, senderId, fallbackAuthor)
+      : fallbackAuthor;
+    if (senderId) {
+      authorEl.title = `sender_participant_id: ${senderId}`;
+      const senderEl = document.createElement("span");
+      senderEl.className = "participant-id message-sender-id";
+      senderEl.textContent = `@${senderId}`;
+      head.append(authorEl, senderEl);
+    } else {
+      head.append(authorEl);
+    }
+    if (targetId) {
+      const targetEl = document.createElement("span");
+      targetEl.className = "message-target";
+      targetEl.textContent = `→ @${participantDisplayName(this.participants, targetId, targetId)}`;
+      targetEl.title = `target_participant_id: ${targetId}`;
+      head.append(targetEl);
+    }
     const timeEl = document.createElement("span");
     timeEl.className = "turn-time";
     timeEl.textContent = turn.created_at ?? "";
-    head.append(authorEl, timeEl);
+    head.append(timeEl);
     row.append(head);
 
     const body = document.createElement("div");
@@ -1909,6 +2028,134 @@ export class AgentPanel extends Panel {
     return box;
   }
 
+  async loadParticipants(sessionId = this.current) {
+    if (!sessionId) {
+      this.participants = [];
+      this.renderParticipants();
+      this.renderMentionOptions();
+      return;
+    }
+    const seq = ++this.participantsSeq;
+    try {
+      const payload = await listSessionParticipants(sessionId);
+      if (seq !== this.participantsSeq || this.current !== sessionId) return;
+      this.participants = effectiveParticipants(payload, this.sessionInfo);
+    } catch (problem) {
+      if (seq !== this.participantsSeq || this.current !== sessionId) return;
+      if (problem?.status !== 404 && problem?.code !== "not_found") {
+        this.context?.status?.(`Участники недоступны: ${problem.message ?? problem}`);
+      }
+      this.participants = effectiveParticipants(
+        this.sessionInfo?.participants ?? null,
+        this.sessionInfo,
+      );
+    }
+    this.renderParticipants();
+    this.renderMentionOptions();
+    if (!this.busy && this.allTurns.length > 0) this.renderThreadContent();
+  }
+
+  renderParticipants() {
+    const box = this.q("#session-participants");
+    if (!box) return;
+    const count = this.q("#participants-count");
+    if (count) count.textContent = String(this.participants.length);
+    box.replaceChildren();
+    if (this.participants.length === 0) {
+      const note = document.createElement("p");
+      note.className = "muted";
+      note.textContent = "Участников нет.";
+      box.append(note);
+      return;
+    }
+    for (const participant of this.participants) {
+      const row = document.createElement("div");
+      const status = participant.status === "disabled" ? "disabled" : "active";
+      row.className = `participant-item ${participant.kind} ${status}`;
+      row.dataset.participantId = participant.participant_id;
+      const name = document.createElement("span");
+      name.className = "participant-name";
+      name.textContent = participant.display_name || participant.participant_id;
+      const id = document.createElement("span");
+      id.className = "participant-id";
+      id.textContent = `@${participant.participant_id}`;
+      const kind = document.createElement("span");
+      kind.className = "participant-kind";
+      kind.textContent = participant.kind;
+      const badgeNode = document.createElement("span");
+      badgeNode.className = `participant-status status-${status}`;
+      badgeNode.textContent = status;
+      row.append(name, id, kind, badgeNode);
+      if (participant.implicit) {
+        const implicit = document.createElement("span");
+        implicit.className = "participant-implicit";
+        implicit.textContent = "implicit";
+        row.append(implicit);
+      }
+      box.append(row);
+    }
+    const label = this.modeLabel ?? document.querySelector("#agent-mode-label");
+    if (label) {
+      const tab = label.closest("[data-mode]");
+      const names = this.participants.map((item) => item.display_name || item.participant_id);
+      if (tab) tab.title = `${label.textContent} · ${names.join(", ")}`;
+    }
+  }
+
+  renderMentionOptions() {
+    const wrap = this.q("#agent-mention-wrap");
+    const select = this.q("#agent-mention");
+    if (!wrap || !select) return;
+    const agents = this.participants.filter((item) => item.kind === "agent");
+    select.replaceChildren();
+    const none = document.createElement("option");
+    none.value = "";
+    none.textContent = "@ всем";
+    select.append(none);
+    if (agents.length === 0) {
+      wrap.hidden = true;
+      select.disabled = true;
+      this.mentionParticipantId = "";
+      return;
+    }
+    wrap.hidden = false;
+    select.disabled = false;
+    for (const agent of agents) {
+      const option = document.createElement("option");
+      option.value = agent.participant_id;
+      const disabled = agent.status === "disabled";
+      option.disabled = disabled;
+      option.textContent =
+        `@${agent.display_name || agent.participant_id} (@${agent.participant_id})` +
+        (disabled ? " · disabled" : "");
+      select.append(option);
+    }
+    const current = agents.find(
+      (item) => item.participant_id === this.mentionParticipantId && item.status !== "disabled",
+    );
+    if (current) select.value = current.participant_id;
+    else {
+      this.mentionParticipantId = "";
+      select.value = "";
+    }
+  }
+
+  mentionPayload() {
+    const id = this.mentionParticipantId;
+    if (!id) return {};
+    const participant = this.participants.find((item) => item.participant_id === id);
+    if (!participant || participant.kind !== "agent" || participant.status === "disabled") {
+      return {};
+    }
+    return { participantId: id, targetParticipantId: id };
+  }
+
+  clearMention() {
+    this.mentionParticipantId = "";
+    const select = this.q("#agent-mention");
+    if (select) select.value = "";
+  }
+
   userInputStepElement(step) {
     const payload = step?.user_input ?? step?.step ?? step ?? {};
     const rawStatus = payload.status ?? "delivered";
@@ -2058,18 +2305,32 @@ export class AgentPanel extends Panel {
     );
   }
 
-  async queueUserMessage(text) {
+  async queueUserMessage(text, mention = this.mentionPayload()) {
     if (!this.current) return;
     const input = this.inputEl();
     const attachments = this.attachmentRefs();
     const messageId = newClientMessageId();
     this.showError("");
     try {
-      const payload = await queueSessionInbox(this.current, {
-        messageId,
-        text,
-        attachments,
-      });
+      let payload;
+      try {
+        payload = await queueSessionInbox(this.current, {
+          messageId,
+          text,
+          attachments,
+          ...mention,
+        });
+      } catch (problem) {
+        if (
+          mention.participantId &&
+          problem?.status === 400 &&
+          /unknown|participant_id/i.test(problem.message ?? "")
+        ) {
+          payload = await queueSessionInbox(this.current, { messageId, text, attachments });
+        } else {
+          throw problem;
+        }
+      }
       const item = payload?.item ?? payload;
       this.upsertInboxItem({
         ...(item && typeof item === "object" ? item : {}),
@@ -2082,6 +2343,7 @@ export class AgentPanel extends Panel {
       if (input) input.value = "";
       this.resizeInput();
       this.clearAttachments();
+      this.clearMention();
       this.context?.status?.(`сообщение в очереди: ${messageId}`);
     } catch (problem) {
       this.showError(`Не удалось поставить в очередь: ${problem.message ?? problem}`);
@@ -2396,8 +2658,9 @@ export class AgentPanel extends Panel {
     }
     if (!this.current) return;
     if (!text) return;
+    const mention = this.mentionPayload();
     if (this.busy) {
-      await this.queueUserMessage(text);
+      await this.queueUserMessage(text, mention);
       return;
     }
     const attachments = this.attachmentRefs();
@@ -2623,12 +2886,13 @@ export class AgentPanel extends Panel {
           }
           if (messages) messages.scrollTop = messages.scrollHeight;
         },
-        { attachments },
+        { attachments, ...mention },
       );
       this.drafts.set(this.current, "");
       if (input) input.value = "";
       this.resizeInput();
       this.clearAttachments();
+      this.clearMention();
       await this.loadTurns();
       if (this.current) void this.loadInbox(this.current);
     } catch (problem) {
@@ -3199,6 +3463,11 @@ export class AgentPanel extends Panel {
     if (type === "session.user_input") {
       if (data.session_id && data.session_id !== this.current) return;
       if (this.current) this.scheduleTurnsReload();
+      return;
+    }
+    if (type === "session.participant_added" || type === "session.participant_updated") {
+      if (data.session_id && data.session_id !== this.current) return;
+      if (this.current) void this.loadParticipants(this.current);
       return;
     }
     if (type === "approval.created") {
