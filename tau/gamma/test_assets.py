@@ -313,6 +313,8 @@ def test_line_and_range_summary_controls() -> None:
     assert "agent-approval" in panels
     assert "showApproval" in panels
     assert "resolveToolPresentation" in panels
+    assert "resolveToolStatus" in panels
+    assert "resolveToolErrorCode" in panels
     assert "truncateText" in panels
     assert "description_source" in panels
     assert "tool-primary" in panels
@@ -324,6 +326,12 @@ def test_line_and_range_summary_controls() -> None:
     assert "source-none" in read("style.css")
     assert "tool-payload" in panels
     assert "toolValueDetails" in panels
+    assert "tool-status" in panels
+    assert "tool-error-code" in panels
+    assert "error_code" in panels
+    assert "status-partial" in read("style.css")
+    assert "status-unknown" in read("style.css")
+    assert "status-error" in read("style.css")
     assert "archivePanel.handleRuntimeEvent" in read("app.js")
 
 

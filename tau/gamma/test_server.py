@@ -216,7 +216,30 @@ class FakeRuntime(BaseHTTPRequestHandler):
             )
             return
         if path == "/api/v1/sessions/s-1/steps":
-            self._json(200, {"session_id": "s-1", "steps": []})
+            self._json(
+                200,
+                {
+                    "session_id": "s-1",
+                    "steps": [
+                        {
+                            "iteration": 1,
+                            "description": "Check archive",
+                            "description_source": "agent",
+                            "status": "partial",
+                            "error_code": "phase_partial",
+                            "tool_call": {"id": "c1", "name": "archive", "arguments": {}},
+                            "tool_result": {
+                                "call_id": "c1",
+                                "name": "archive",
+                                "ok": True,
+                                "status": "partial",
+                                "error_code": "phase_partial",
+                                "output": {"total": 1},
+                            },
+                        }
+                    ],
+                },
+            )
             return
         if path == "/api/v1/approvals":
             self._json(
@@ -274,7 +297,8 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 b'"description":"Check archive","description_source":"agent"}}\n\n'
                 b"event: message.tool_result\n"
                 b'data: {"type":"message.tool_result","tool_call":{"id":"c1","name":"archive"},'
-                b'"tool_result":{"call_id":"c1","ok":true,"output":{"blob_ref":'
+                b'"tool_result":{"call_id":"c1","ok":true,"status":"partial",'
+                b'"error_code":"phase_partial","output":{"blob_ref":'
                 b'{"sha256":"' + b"b" * 64 + b'","media_type":"image/png","size":2}}}\n\n'
                 b"event: message.delta\n"
                 b'data: {"type":"message.delta","text":"hello"}\n\n'
@@ -566,7 +590,9 @@ def test_runtime_sessions_and_chat_proxy(ui: Any) -> None:
     assert status == 200
     status, _, body = get(port, "/api/v1/sessions/s-1/steps?turn_id=t-2")
     assert status == 200
-    assert json.loads(body)["steps"] == []
+    steps = json.loads(body)["steps"]
+    assert steps[0]["status"] == "partial"
+    assert steps[0]["error_code"] == "phase_partial"
     assert FakeRuntime.seen[-1][0].endswith("/api/v1/sessions/s-1/steps?turn_id=t-2")
 
     status, _, body = get(port, "/api/v1/agents")
@@ -653,6 +679,8 @@ def test_runtime_stream_and_events_proxy(ui: Any) -> None:
     assert "message.tool_result" in body
     assert "blob_ref" in body
     assert "description_source" in body
+    assert "partial" in body
+    assert "error_code" in body
 
     status, headers, events_body = get(port, "/api/v1/events")
     assert status == 200

@@ -33,7 +33,9 @@ import {
   formatModelTools,
   isSessionKind,
   normalizeDescriptionSource,
+  resolveToolErrorCode,
   resolveToolPresentation,
+  resolveToolStatus,
   sessionLabel,
   sessionMeta,
   timeLabel,
@@ -621,4 +623,29 @@ test("truncateText limits length and keeps markup as text", () => {
   assert.equal(limited.length, 20);
   assert.ok(limited.endsWith("…"));
   assert.equal(truncateText("<script>alert(1)</script>", 100), "<script>alert(1)</script>");
+});
+
+
+test("tool status resolves partial/unknown/error and error_code with fallback", () => {
+  const partialStep = {
+    tool_result: { ok: true, status: "partial", error_code: "phase_partial" },
+  };
+  assert.equal(resolveToolStatus({ step: partialStep }), "partial");
+  assert.equal(resolveToolErrorCode({ step: partialStep }), "phase_partial");
+
+  const unknown = { status: "unknown", error_code: "timeout" };
+  assert.equal(resolveToolStatus({ result: unknown }), "unknown");
+  assert.equal(resolveToolErrorCode({ result: unknown }), "timeout");
+
+  assert.equal(resolveToolStatus({ step: { tool_result: { ok: true } } }), "ok");
+  assert.equal(resolveToolStatus({ step: { tool_result: { ok: false } } }), "error");
+  assert.equal(
+    resolveToolStatus({ step: { tool_result: { ok: false, status: "partial" } } }),
+    "partial",
+  );
+  assert.equal(resolveToolStatus({ call: { name: "archive" }, pending: true }), "unknown");
+  assert.equal(
+    resolveToolErrorCode({ event: { error_code: "permission_denied" } }),
+    "permission_denied",
+  );
 });

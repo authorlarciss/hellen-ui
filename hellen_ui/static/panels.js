@@ -300,6 +300,44 @@ export function resolveToolPresentation({ step = null, call = null, result = nul
   };
 }
 
+function normalizeToolStatus(value) {
+  const status = String(value ?? "").trim().toLowerCase();
+  if (status === "ok" || status === "partial" || status === "unknown" || status === "error") {
+    return status;
+  }
+  return "";
+}
+
+export function resolveToolStatus({ step = null, call = null, result = null, event = null, pending = false } = {}) {
+  const toolResult = step?.tool_result ?? result ?? event?.tool_result ?? {};
+  const toolCall = step?.tool_call ?? call ?? event?.tool_call ?? {};
+  const rawStatus =
+    toolResult?.status ??
+    step?.status ??
+    toolCall?.status ??
+    event?.status ??
+    result?.status;
+  const normalized = normalizeToolStatus(rawStatus);
+  if (normalized) return normalized;
+  if (pending) return "unknown";
+  if (toolResult?.ok === false || step?.ok === false || result?.ok === false) return "error";
+  return "ok";
+}
+
+export function resolveToolErrorCode({ step = null, call = null, result = null, event = null } = {}) {
+  const toolResult = step?.tool_result ?? result ?? event?.tool_result ?? {};
+  const toolCall = step?.tool_call ?? call ?? event?.tool_call ?? {};
+  return (
+    firstText(
+      toolResult?.error_code,
+      step?.error_code,
+      toolCall?.error_code,
+      event?.error_code,
+      result?.error_code,
+    ) || null
+  );
+}
+
 export function capabilityLabel(item) {
   if (item == null) return "";
   if (typeof item === "string") return item;
@@ -1818,7 +1856,9 @@ export class AgentPanel extends Panel {
     return details;
   }
 
-  toolHeadElement(presentation, ok) {
+  toolHeadElement(presentation, ok, outcome = {}) {
+    const status = outcome.status ?? (ok ? "ok" : "error");
+    const errorCode = outcome.errorCode ?? null;
     const fragment = document.createDocumentFragment();
     const row = document.createElement("div");
     row.className = "tool-step-head";
@@ -1828,11 +1868,20 @@ export class AgentPanel extends Panel {
     const source = document.createElement("span");
     source.className = `tool-source source-${presentation.source}`;
     source.textContent = presentation.source;
-    row.append(primary, source);
+    const statusBadge = document.createElement("span");
+    statusBadge.className = `tool-status status-${status}`;
+    statusBadge.textContent = status;
+    row.append(primary, source, statusBadge);
     const secondary = document.createElement("div");
     secondary.className = "tool-secondary meta";
     secondary.textContent = `name: ${presentation.name} · ${ok ? "ok" : "error"}`;
     fragment.append(row, secondary);
+    if (errorCode) {
+      const errorLine = document.createElement("div");
+      errorLine.className = "tool-secondary meta tool-error-code";
+      errorLine.textContent = `error_code: ${errorCode}`;
+      fragment.append(errorLine);
+    }
     return fragment;
   }
 
@@ -1852,10 +1901,14 @@ export class AgentPanel extends Panel {
       const result = step.tool_result ?? {};
       const ok = result.ok !== false;
       const presentation = resolveToolPresentation({ step });
+      const status = resolveToolStatus({ step });
+      const errorCode = resolveToolErrorCode({ step });
       const row = document.createElement("div");
       row.className = "tool-step";
-      row.classList.toggle("failed", !ok);
-      row.append(this.toolHeadElement(presentation, ok));
+      row.classList.toggle("failed", !ok || status === "error");
+      row.classList.toggle("partial", status === "partial");
+      row.classList.toggle("unknown", status === "unknown");
+      row.append(this.toolHeadElement(presentation, ok, { status, errorCode }));
       row.append(this.toolValueDetails("args", call.arguments));
       const value = ok ? result.output : result.error ?? result.output;
       row.append(this.toolValueDetails(ok ? "output" : "error", value));
@@ -2165,23 +2218,31 @@ export class AgentPanel extends Panel {
         const source = document.createElement("span");
         source.className = "tool-source source-none";
         source.textContent = "none";
+        const status = document.createElement("span");
+        status.className = "tool-status status-unknown";
+        status.textContent = "unknown";
         const sourceRow = document.createElement("div");
         sourceRow.className = "tool-step-head";
-        sourceRow.append(primary, source);
+        sourceRow.append(primary, source, status);
         const secondary = document.createElement("div");
         secondary.className = "tool-secondary meta";
+        const errorLine = document.createElement("div");
+        errorLine.className = "tool-secondary meta tool-error-code";
+        errorLine.hidden = true;
         const argsBox = document.createElement("div");
         const outputBox = document.createElement("div");
         const images = document.createElement("div");
         images.className = "tool-images";
         images.hidden = true;
-        row.append(head, sourceRow, secondary, argsBox, outputBox, images);
+        row.append(head, sourceRow, secondary, errorLine, argsBox, outputBox, images);
         entry = {
           row,
           meta: timeEl,
           primary,
           source,
+          status,
           secondary,
+          errorLine,
           argsBox,
           outputBox,
           images,
@@ -2210,7 +2271,15 @@ export class AgentPanel extends Panel {
             entry.primary.textContent = `tool: ${presentation.description}`;
             entry.source.textContent = presentation.source;
             entry.source.className = `tool-source source-${presentation.source}`;
+            const status = resolveToolStatus({ call, event, pending: true });
+            entry.status.textContent = status;
+            entry.status.className = `tool-status status-${status}`;
             entry.secondary.textContent = `name: ${presentation.name} · running`;
+            entry.errorLine.hidden = true;
+            entry.errorLine.textContent = "";
+            entry.row.classList.remove("failed", "partial", "unknown");
+            if (status === "unknown") entry.row.classList.add("unknown");
+            if (status === "partial") entry.row.classList.add("partial");
             entry.meta.textContent = "running";
             entry.argsBox.replaceChildren(this.toolValueDetails("args", call.arguments));
             entry.outputBox.replaceChildren();
@@ -2226,7 +2295,13 @@ export class AgentPanel extends Panel {
             entry.primary.textContent = `tool: ${presentation.description}`;
             entry.source.textContent = presentation.source;
             entry.source.className = `tool-source source-${presentation.source}`;
+            const status = resolveToolStatus({ call, result, event });
+            const errorCode = resolveToolErrorCode({ call, result, event });
+            entry.status.textContent = status;
+            entry.status.className = `tool-status status-${status}`;
             entry.secondary.textContent = `name: ${presentation.name} · ${ok ? "ok" : "error"}`;
+            entry.errorLine.textContent = errorCode ? `error_code: ${errorCode}` : "";
+            entry.errorLine.hidden = !errorCode;
             entry.meta.textContent = ok ? "ok" : "error";
             const value = ok ? result.output : result.error ?? result.output;
             entry.argsBox.replaceChildren(this.toolValueDetails("args", call.arguments));
@@ -2241,7 +2316,9 @@ export class AgentPanel extends Panel {
             } else {
               entry.images.hidden = true;
             }
-            entry.row.classList.toggle("failed", !ok);
+            entry.row.classList.toggle("failed", !ok || status === "error");
+            entry.row.classList.toggle("partial", status === "partial");
+            entry.row.classList.toggle("unknown", status === "unknown");
             this.context?.status?.(`${presentation.name}: ${ok ? "ok" : "error"}`);
           } else if (event.type === "done") {
             ensureAgentRow();
