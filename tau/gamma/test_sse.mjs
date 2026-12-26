@@ -32,9 +32,12 @@ import {
   formatContextChars,
   formatModelTools,
   isSessionKind,
+  normalizeDescriptionSource,
+  resolveToolPresentation,
   sessionLabel,
   sessionMeta,
   timeLabel,
+  truncateText,
 } from "../../hellen_ui/static/panels.js";
 
 class FakeEventSource {
@@ -564,4 +567,48 @@ test("approval error messages distinguish 403/404/409", () => {
     approvalErrorMessage({ code: "approval_already_decided" }, "Отклонение"),
     /409/,
   );
+});
+
+
+test("tool presentation uses description/source with safe fallbacks", () => {
+  const step = {
+    description: "Проверить <b>архив</b>",
+    description_source: "tool",
+    tool_call: { name: "archive", arguments: { kind: "session" } },
+    tool_result: { name: "archive", ok: true, output: { total: 1 } },
+  };
+  const presentation = resolveToolPresentation({ step });
+  assert.equal(presentation.description, "Проверить <b>архив</b>");
+  assert.equal(presentation.name, "archive");
+  assert.equal(presentation.source, "tool");
+  assert.equal(presentation.hasDescription, true);
+
+  const fallback = resolveToolPresentation({ call: { name: "echo" } });
+  assert.equal(fallback.description, "echo");
+  assert.equal(fallback.source, "none");
+  assert.equal(fallback.hasDescription, false);
+
+  const specFallback = resolveToolPresentation({
+    call: { name: "image.edit", spec: { description: "Edit image" } },
+  });
+  assert.equal(specFallback.description, "Edit image");
+  assert.equal(specFallback.source, "tool");
+
+  const agent = resolveToolPresentation({
+    call: { name: "archive", description: "Agent description" },
+    event: { description_source: "AGENT" },
+  });
+  assert.equal(agent.description, "Agent description");
+  assert.equal(agent.source, "agent");
+
+  assert.equal(normalizeDescriptionSource("generator"), "generator");
+  assert.equal(normalizeDescriptionSource("unknown"), "none");
+});
+
+test("truncateText limits length and keeps markup as text", () => {
+  const long = "x".repeat(500);
+  const limited = truncateText(long, 20);
+  assert.equal(limited.length, 20);
+  assert.ok(limited.endsWith("…"));
+  assert.equal(truncateText("<script>alert(1)</script>", 100), "<script>alert(1)</script>");
 });

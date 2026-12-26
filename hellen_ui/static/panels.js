@@ -237,6 +237,69 @@ function formatToolValue(value) {
   }
 }
 
+const TOOL_DESCRIPTION_LIMIT = 240;
+const TOOL_VALUE_LIMIT = 4000;
+
+export function truncateText(value, limit = TOOL_DESCRIPTION_LIMIT) {
+  const text = String(value ?? "");
+  if (!Number.isFinite(limit) || limit <= 0 || text.length <= limit) return text;
+  return `${text.slice(0, Math.max(0, limit - 1))}…`;
+}
+
+export function normalizeDescriptionSource(value) {
+  const source = String(value ?? "").trim().toLowerCase();
+  if (source === "agent" || source === "tool" || source === "generator" || source === "none") {
+    return source;
+  }
+  return "none";
+}
+
+function firstText(...values) {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+
+export function resolveToolPresentation({ step = null, call = null, result = null, event = null } = {}) {
+  const toolCall = step?.tool_call ?? call ?? event?.tool_call ?? {};
+  const toolResult = step?.tool_result ?? result ?? event?.tool_result ?? {};
+  const spec = step?.tool_spec ?? step?.spec ?? toolCall?.spec ?? toolCall?.tool_spec ??
+    event?.spec ?? event?.tool_spec ?? toolResult?.spec ?? null;
+  const name =
+    firstText(toolResult?.name, toolCall?.name, step?.name, event?.name, result?.name) || "tool";
+  let description = firstText(
+    step?.description,
+    toolCall?.description,
+    toolResult?.description,
+    event?.description,
+    result?.description,
+  );
+  let inferredSource = "";
+  if (!description) {
+    const specDescription = firstText(spec?.description);
+    if (specDescription) {
+      description = specDescription;
+      inferredSource = "tool";
+    }
+  }
+  const explicitSource =
+    step?.description_source ??
+    toolCall?.description_source ??
+    toolResult?.description_source ??
+    event?.description_source ??
+    result?.description_source;
+  const source = description
+    ? normalizeDescriptionSource(explicitSource ?? inferredSource)
+    : "none";
+  return {
+    name: truncateText(name, 120),
+    description: truncateText(description || name || "tool", TOOL_DESCRIPTION_LIMIT),
+    source,
+    hasDescription: Boolean(description),
+  };
+}
+
 export function capabilityLabel(item) {
   if (item == null) return "";
   if (typeof item === "string") return item;
@@ -1742,33 +1805,60 @@ export class AgentPanel extends Panel {
     return box;
   }
 
+  toolValueDetails(label, value) {
+    const details = document.createElement("details");
+    details.className = "tool-payload";
+    const summary = document.createElement("summary");
+    summary.textContent = label;
+    const pre = document.createElement("pre");
+    pre.className = "tool-payload-body";
+    const text = formatToolValue(value) || "—";
+    pre.textContent = truncateText(text, TOOL_VALUE_LIMIT);
+    details.append(summary, pre);
+    return details;
+  }
+
+  toolHeadElement(presentation, ok) {
+    const fragment = document.createDocumentFragment();
+    const row = document.createElement("div");
+    row.className = "tool-step-head";
+    const primary = document.createElement("div");
+    primary.className = "tool-primary";
+    primary.textContent = `tool: ${presentation.description}`;
+    const source = document.createElement("span");
+    source.className = `tool-source source-${presentation.source}`;
+    source.textContent = presentation.source;
+    row.append(primary, source);
+    const secondary = document.createElement("div");
+    secondary.className = "tool-secondary meta";
+    secondary.textContent = `name: ${presentation.name} · ${ok ? "ok" : "error"}`;
+    fragment.append(row, secondary);
+    return fragment;
+  }
+
   toolStepsElement(steps) {
     const box = document.createElement("details");
     box.className = "tool-steps";
+    box.open = true;
     const summary = document.createElement("summary");
-    const names = steps.map((step) => {
-      const result = step.tool_result ?? {};
-      const call = step.tool_call ?? {};
-      return String(result.name || call.name || "?");
-    });
+    const labels = steps.map((step) => resolveToolPresentation({ step }).description);
     const okCount = steps.filter((step) => (step.tool_result ?? {}).ok !== false).length;
-    summary.textContent = `инструменты · ${steps.length} (${okCount} ok) — ${[...new Set(names)].join(", ")}`;
+    summary.textContent =
+      `инструменты · ${steps.length} (${okCount} ok) — ` +
+      truncateText([...new Set(labels)].join(", "), 160);
     box.append(summary);
     for (const step of steps) {
       const call = step.tool_call ?? {};
       const result = step.tool_result ?? {};
       const ok = result.ok !== false;
+      const presentation = resolveToolPresentation({ step });
       const row = document.createElement("div");
       row.className = "tool-step";
       row.classList.toggle("failed", !ok);
-      const header = document.createElement("div");
-      header.className = "meta";
-      header.textContent = `tool ${result.name || call.name || "?"} · ${ok ? "ok" : "error"}`;
-      const body = document.createElement("div");
-      body.className = "message-text";
+      row.append(this.toolHeadElement(presentation, ok));
+      row.append(this.toolValueDetails("args", call.arguments));
       const value = ok ? result.output : result.error ?? result.output;
-      body.textContent = formatToolValue(value);
-      row.append(header, body);
+      row.append(this.toolValueDetails(ok ? "output" : "error", value));
       const images = this.imageRefsElement(extractImageRefs(value));
       if (images) row.append(images);
       box.append(row);
@@ -2070,13 +2160,32 @@ export class AgentPanel extends Panel {
         const timeEl = document.createElement("span");
         timeEl.className = "turn-time";
         head.append(authorEl, timeEl);
-        const body = document.createElement("div");
-        body.className = "message-text";
+        const primary = document.createElement("div");
+        primary.className = "tool-primary";
+        const source = document.createElement("span");
+        source.className = "tool-source source-none";
+        source.textContent = "none";
+        const sourceRow = document.createElement("div");
+        sourceRow.className = "tool-step-head";
+        sourceRow.append(primary, source);
+        const secondary = document.createElement("div");
+        secondary.className = "tool-secondary meta";
+        const argsBox = document.createElement("div");
+        const outputBox = document.createElement("div");
         const images = document.createElement("div");
         images.className = "tool-images";
         images.hidden = true;
-        row.append(head, body, images);
-        entry = { row, meta: timeEl, body, images };
+        row.append(head, sourceRow, secondary, argsBox, outputBox, images);
+        entry = {
+          row,
+          meta: timeEl,
+          primary,
+          source,
+          secondary,
+          argsBox,
+          outputBox,
+          images,
+        };
         toolRows.set(id, entry);
         messages.append(row);
       }
@@ -2097,20 +2206,33 @@ export class AgentPanel extends Panel {
           } else if (event.type === "tool_call") {
             const call = event.tool_call ?? {};
             const entry = ensureToolRow(call);
-            entry.meta.textContent = `tool ${call.name ?? "?"} · running`;
-            entry.body.textContent = formatToolValue(call.arguments);
+            const presentation = resolveToolPresentation({ call, event });
+            entry.primary.textContent = `tool: ${presentation.description}`;
+            entry.source.textContent = presentation.source;
+            entry.source.className = `tool-source source-${presentation.source}`;
+            entry.secondary.textContent = `name: ${presentation.name} · running`;
+            entry.meta.textContent = "running";
+            entry.argsBox.replaceChildren(this.toolValueDetails("args", call.arguments));
+            entry.outputBox.replaceChildren();
             entry.images.replaceChildren();
             entry.images.hidden = true;
-            this.context?.status?.(`tool ${call.name ?? "?"}…`);
+            this.context?.status?.(`tool ${presentation.name}…`);
           } else if (event.type === "tool_result") {
             const result = event.tool_result ?? {};
             const call = event.tool_call ?? {};
             const entry = ensureToolRow(call, result);
-            const name = result.name || call.name || "?";
             const ok = result.ok !== false;
-            entry.meta.textContent = `tool ${name} · ${ok ? "ok" : "error"}`;
+            const presentation = resolveToolPresentation({ call, result, event });
+            entry.primary.textContent = `tool: ${presentation.description}`;
+            entry.source.textContent = presentation.source;
+            entry.source.className = `tool-source source-${presentation.source}`;
+            entry.secondary.textContent = `name: ${presentation.name} · ${ok ? "ok" : "error"}`;
+            entry.meta.textContent = ok ? "ok" : "error";
             const value = ok ? result.output : result.error ?? result.output;
-            entry.body.textContent = formatToolValue(value);
+            entry.argsBox.replaceChildren(this.toolValueDetails("args", call.arguments));
+            entry.outputBox.replaceChildren(
+              this.toolValueDetails(ok ? "output" : "error", value),
+            );
             entry.images.replaceChildren();
             const refs = extractImageRefs(value);
             if (refs.length > 0) {
@@ -2120,7 +2242,7 @@ export class AgentPanel extends Panel {
               entry.images.hidden = true;
             }
             entry.row.classList.toggle("failed", !ok);
-            this.context?.status?.(`tool ${name}: ${ok ? "ok" : "error"}`);
+            this.context?.status?.(`${presentation.name}: ${ok ? "ok" : "error"}`);
           } else if (event.type === "done") {
             ensureAgentRow();
             if (!agentText.textContent && event.turn?.text) {

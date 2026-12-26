@@ -304,6 +304,18 @@ def test_line_and_range_summary_controls() -> None:
     assert "denyAgentApproval" in panels
     assert "agent-approval" in panels
     assert "showApproval" in panels
+    assert "resolveToolPresentation" in panels
+    assert "truncateText" in panels
+    assert "description_source" in panels
+    assert "tool-primary" in panels
+    assert "tool-source" in panels
+    assert "source-${presentation.source}" in panels
+    assert "source-agent" in read("style.css")
+    assert "source-tool" in read("style.css")
+    assert "source-generator" in read("style.css")
+    assert "source-none" in read("style.css")
+    assert "tool-payload" in panels
+    assert "toolValueDetails" in panels
     assert "archivePanel.handleRuntimeEvent" in read("app.js")
 
 
