@@ -291,6 +291,19 @@ def test_line_and_range_summary_controls() -> None:
     assert "Tools модели" in panels
     assert "setCapabilities" in panels
     assert "agentPanel.setCapabilities" in read("app.js")
+    assert "approvals-list" in panels
+    assert "approval-detail" in panels
+    assert "approvals-refresh" in panels
+    assert "approval-approve" in panels
+    assert "approval-deny" in panels
+    assert "loadApprovals" in panels
+    assert "selectApproval" in panels
+    assert "approveQueueApproval" in panels
+    assert "denyQueueApproval" in panels
+    assert "approvalErrorMessage" in api
+    assert "denyAgentApproval" in panels
+    assert "agent-approval" in panels
+    assert "showApproval" in panels
     assert "archivePanel.handleRuntimeEvent" in read("app.js")
 
 

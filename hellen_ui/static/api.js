@@ -201,6 +201,21 @@ export function approvalDecisionLine(data = {}) {
   return parts.join(" · ");
 }
 
+export function approvalErrorMessage(problem, action = "Approval") {
+  const status = problem?.status;
+  const code = problem?.code;
+  if (status === 403 || code === "forbidden") {
+    return `${action}: нет прав (403)`;
+  }
+  if (status === 404 || code === "approval_not_found") {
+    return `${action}: approval не найден (404)`;
+  }
+  if (status === 409 || code === "approval_already_decided") {
+    return `${action}: approval уже решён (409)`;
+  }
+  return `${action}: ${problem?.message ?? problem}`;
+}
+
 export async function approveAgentApproval(approvalId) {
   return request(`/api/v1/approvals/${encodeURIComponent(approvalId)}/approve`, {
     method: "POST",

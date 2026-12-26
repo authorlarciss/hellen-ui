@@ -1,5 +1,6 @@
 import {
   approvalDecisionLine,
+  approvalErrorMessage,
   approvalMetaLines,
   approveAgentApproval,
   blobUrl,
@@ -7,6 +8,7 @@ import {
   createAgentSession,
   createRole,
   debounce,
+  denyAgentApproval,
   getAgentApproval,
   getAgentLine,
   getAgentSession,
@@ -623,6 +625,10 @@ export class AgentPanel extends Panel {
     this.pendingAttachments = [];
     this.stepsByTurn = new Map();
     this.approvalInfo = null;
+    this.approvals = [];
+    this.selectedApprovalId = null;
+    this.approvalDetail = null;
+    this.approvalsLoading = false;
     this.drafts = new Map();
     this.queuedSession = null;
     this.setup = { role: "", cwd: DEFAULT_CWD, project: "" };
@@ -679,6 +685,27 @@ export class AgentPanel extends Panel {
           <div id="agent-approval-decision" class="meta" hidden></div>
           <div class="approval-actions">
             <button type="button" id="agent-approve" class="primary">Одобрить</button>
+          </div>
+        </section>
+        <section class="params-section" id="approvals-section">
+          <div class="params-head">
+            <h3>Одобрения</h3>
+            <span id="approvals-count" class="pill">0</span>
+            <button type="button" id="approvals-refresh" class="icon-btn" title="Обновить approvals">⟳</button>
+          </div>
+          <div id="approvals-error" class="error" hidden></div>
+          <div id="approvals-list" class="approval-list"></div>
+          <div id="approval-detail" class="approval-detail" hidden>
+            <div id="approval-detail-title" class="approval-text"></div>
+            <div id="approval-detail-meta" class="meta" hidden></div>
+            <div id="approval-detail-decision" class="meta" hidden></div>
+            <label class="field">Причина отказа
+              <input id="approval-deny-reason" type="text" placeholder="необязательно" autocomplete="off">
+            </label>
+            <div class="approval-actions">
+              <button type="button" id="approval-approve" class="primary">Одобрить</button>
+              <button type="button" id="approval-deny" class="ghost">Отклонить</button>
+            </div>
           </div>
         </section>
         <section class="params-section">
@@ -799,6 +826,15 @@ export class AgentPanel extends Panel {
     });
     this.q("#params-refresh").addEventListener("click", () => {
       void this.refreshParams();
+    });
+    this.q("#approvals-refresh").addEventListener("click", () => {
+      void this.loadApprovals();
+    });
+    this.q("#approval-approve").addEventListener("click", () => {
+      void this.approveQueueApproval();
+    });
+    this.q("#approval-deny").addEventListener("click", () => {
+      void this.denyQueueApproval();
     });
 
     this.renderParams();
@@ -1050,6 +1086,7 @@ export class AgentPanel extends Panel {
   }
 
   async refreshParams() {
+    await this.loadApprovals();
     if (!this.current) return;
     await this.loadSessions();
     await this.loadSessionDetail(this.current);
@@ -2212,7 +2249,229 @@ export class AgentPanel extends Panel {
     return true;
   }
 
-  /* Approvals */
+  /* Approvals queue (right params panel; single-banner flow stays below) */
+
+  approvalErrorText(problem, action = "Approval") {
+    return approvalErrorMessage(problem, action);
+  }
+
+  showApprovalsError(message) {
+    const error = this.q("#approvals-error");
+    if (!error) return;
+    error.hidden = message === "";
+    error.textContent = message;
+  }
+
+  async loadApprovals({ quiet = false } = {}) {
+    if (!quiet) this.showApprovalsError("");
+    this.approvalsLoading = true;
+    try {
+      const payload = await listAgentApprovals();
+      this.approvals = Array.isArray(payload?.approvals) ? payload.approvals : [];
+      if (
+        this.selectedApprovalId &&
+        !this.approvals.some((item) => item.id === this.selectedApprovalId)
+      ) {
+        this.selectedApprovalId = null;
+        this.approvalDetail = null;
+        this.renderApprovalDetail();
+      } else if (this.selectedApprovalId) {
+        const selected = this.approvals.find((item) => item.id === this.selectedApprovalId);
+        if (selected) {
+          this.approvalDetail = { ...(this.approvalDetail ?? {}), ...selected };
+          this.renderApprovalDetail();
+        }
+      }
+      this.renderApprovals();
+    } catch (problem) {
+      this.showApprovalsError(this.approvalErrorText(problem, "Список approvals"));
+    } finally {
+      this.approvalsLoading = false;
+    }
+  }
+
+  renderApprovals() {
+    const list = this.q("#approvals-list");
+    if (!list) return;
+    const count = this.q("#approvals-count");
+    const pending = this.approvals.filter((item) => item?.status === "pending").length;
+    if (count) count.textContent = `${pending}/${this.approvals.length}`;
+    list.replaceChildren();
+    if (this.approvals.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "muted";
+      empty.textContent = "Одобрений нет.";
+      list.append(empty);
+      return;
+    }
+    const ordered = [...this.approvals].sort((left, right) => {
+      const lp = left?.status === "pending" ? 0 : 1;
+      const rp = right?.status === "pending" ? 0 : 1;
+      return lp - rp;
+    });
+    for (const approval of ordered) {
+      if (!approval?.id) continue;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `approval-item ${approval.status ?? "unknown"}`;
+      button.classList.toggle("active", approval.id === this.selectedApprovalId);
+      button.dataset.approvalId = approval.id;
+      const title = document.createElement("strong");
+      title.textContent = approval.id;
+      const status = document.createElement("span");
+      status.className = "approval-status";
+      status.textContent = approval.status ?? "unknown";
+      const meta = document.createElement("span");
+      meta.className = "meta";
+      meta.textContent =
+        approvalMetaLines(approval).join(" · ") || "metadata не загружена";
+      const decision = document.createElement("span");
+      decision.className = "meta";
+      decision.textContent = approvalDecisionLine(approval);
+      decision.hidden = decision.textContent === "";
+      button.append(title, status, meta, decision);
+      button.addEventListener("click", () => {
+        void this.selectApproval(approval.id);
+      });
+      list.append(button);
+    }
+  }
+
+  async selectApproval(approvalId) {
+    if (!approvalId) return;
+    this.selectedApprovalId = approvalId;
+    this.showApprovalsError("");
+    this.renderApprovals();
+    const cached = this.approvals.find((item) => item.id === approvalId) ?? null;
+    if (cached) {
+      this.approvalDetail = { ...(this.approvalDetail ?? {}), ...cached };
+      this.renderApprovalDetail();
+    }
+    try {
+      const detail = await getAgentApproval(approvalId);
+      if (this.selectedApprovalId !== approvalId) return;
+      this.approvalDetail = { ...(this.approvalDetail ?? {}), ...(detail ?? {}), id: approvalId };
+      this.renderApprovalDetail();
+    } catch (problem) {
+      this.showApprovalsError(this.approvalErrorText(problem, "Загрузка approval"));
+    }
+  }
+
+  renderApprovalDetail() {
+    const box = this.q("#approval-detail");
+    if (!box) return;
+    const detail = this.approvalDetail;
+    if (!detail?.id) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    const title = this.q("#approval-detail-title");
+    if (title) {
+      title.textContent = `Одобрение ${detail.status ?? "pending"}: ${detail.id}`;
+    }
+    const meta = this.q("#approval-detail-meta");
+    const metaText = approvalMetaLines(detail).join(" · ");
+    if (meta) {
+      meta.textContent = metaText;
+      meta.hidden = metaText === "";
+    }
+    const decision = this.q("#approval-detail-decision");
+    const decisionText = approvalDecisionLine(detail);
+    if (decision) {
+      decision.textContent = decisionText;
+      decision.hidden = decisionText === "";
+    }
+    const pending = !detail.status || detail.status === "pending";
+    const approve = this.q("#approval-approve");
+    const deny = this.q("#approval-deny");
+    const reason = this.q("#approval-deny-reason");
+    if (approve) approve.disabled = !pending;
+    if (deny) deny.disabled = !pending;
+    if (reason) reason.disabled = !pending;
+  }
+
+  applyApprovalUpdate(approvalId, approval) {
+    if (!approvalId) return;
+    const index = this.approvals.findIndex((item) => item.id === approvalId);
+    const merged = {
+      ...(index >= 0 ? this.approvals[index] : {}),
+      ...(approval ?? {}),
+      id: approvalId,
+    };
+    if (index >= 0) this.approvals[index] = merged;
+    else this.approvals.unshift(merged);
+    if (this.selectedApprovalId === approvalId) {
+      this.approvalDetail = { ...(this.approvalDetail ?? {}), ...merged };
+      this.renderApprovalDetail();
+    }
+    this.renderApprovals();
+  }
+
+  async approveQueueApproval() {
+    const approvalId = this.selectedApprovalId ?? this.approvalDetail?.id;
+    if (!approvalId) return;
+    const button = this.q("#approval-approve");
+    if (button) button.disabled = true;
+    this.showApprovalsError("");
+    try {
+      const pending =
+        this.pending?.approvalId === approvalId && this.pending?.role && this.pending?.cwd
+          ? this.pending
+          : null;
+      const approval = await approveAgentApproval(approvalId);
+      if (approval && typeof approval === "object") {
+        this.applyApprovalUpdate(approvalId, approval);
+        if (this.approvalInfo?.approvalId === approvalId) {
+          this.showApproval(approvalId, approval);
+        }
+      }
+      if (pending) {
+        this.pending = null;
+        await this.createSession(
+          { role: pending.role, cwd: pending.cwd, project: pending.project ?? "", approvalId },
+          pending.text ?? "",
+        );
+        this.hideApproval();
+      } else if (this.current && !this.busy) {
+        await this.loadTurns();
+      }
+      await this.loadApprovals({ quiet: true });
+    } catch (problem) {
+      this.showApprovalsError(this.approvalErrorText(problem, "Одобрение"));
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  async denyQueueApproval() {
+    const approvalId = this.selectedApprovalId ?? this.approvalDetail?.id;
+    if (!approvalId) return;
+    const button = this.q("#approval-deny");
+    if (button) button.disabled = true;
+    this.showApprovalsError("");
+    try {
+      const reason = this.q("#approval-deny-reason")?.value.trim() ?? "";
+      const approval = await denyAgentApproval(approvalId, reason);
+      if (approval && typeof approval === "object") {
+        this.applyApprovalUpdate(approvalId, approval);
+        if (this.approvalInfo?.approvalId === approvalId) {
+          this.showApproval(approvalId, approval);
+        }
+      }
+      if (this.pending?.approvalId === approvalId) {
+        this.pending = null;
+        this.hideApproval();
+      }
+      await this.loadApprovals({ quiet: true });
+    } catch (problem) {
+      this.showApprovalsError(this.approvalErrorText(problem, "Отклонение"));
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  /* Approvals (single-banner fallback for chat) */
 
   showApproval(approvalId, info = {}) {
     const box = this.q("#agent-approval");
@@ -2321,7 +2580,7 @@ export class AgentPanel extends Panel {
       }
       this.hideApproval();
     } catch (problem) {
-      this.showError(`Одобрение не удалось: ${problem.message ?? problem}`);
+      this.showError(`Одобрение не удалось: ${this.approvalErrorText(problem, "Одобрение")}`);
     } finally {
       if (button) button.disabled = false;
     }
@@ -2407,15 +2666,18 @@ export class AgentPanel extends Panel {
         this.pending = null;
       }
       this.context?.status?.(`одобрение: ${approvalId}`);
+      void this.loadApprovals({ quiet: true });
       return;
     }
     if (type === "approval.decided") {
       const approvalId = data.id ?? data.approval_id;
       if (approvalId) {
         this.showApproval(approvalId, { ...data, detailsLoaded: true });
+        this.applyApprovalUpdate(approvalId, data);
       } else {
         this.hideApproval();
       }
+      void this.loadApprovals({ quiet: true });
       this.pending = null;
       this.context?.status?.(`одобрение ${approvalId ?? ""} решено`);
       if (this.current && data.session_id === this.current) {

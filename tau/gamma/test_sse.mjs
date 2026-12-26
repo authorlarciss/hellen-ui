@@ -3,12 +3,16 @@ import test from "node:test";
 
 import {
   approvalDecisionLine,
+  approvalErrorMessage,
   approvalMetaLines,
+  approveAgentApproval,
   blobUrl,
   createRole,
   debounce,
+  denyAgentApproval,
   getAgentApproval,
   getModelSettings,
+  listAgentApprovals,
   listAgents,
   mapStreamEvent,
   normalizeRuntimeEvent,
@@ -513,4 +517,51 @@ test("capabilityLabel renders readable labels for runtime capability objects", (
   assert.equal(capabilityLabel({ command: "hellen-agent" }), "hellen-agent");
   assert.equal(capabilityLabel({ anything: 1 }), "");
   assert.equal(capabilityLabel(null), "");
+});
+
+
+test("approval queue API client lists and decides approvals", async () => {
+  const previousFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, options });
+    if (url === "/api/v1/approvals") {
+      return new Response(
+        JSON.stringify({
+          approvals: [
+            { id: "a1", status: "pending", tool_name: "workspace.write" },
+            { id: "a2", status: "denied", decided_by: "user:x", reason: "no" },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    return new Response(JSON.stringify({ id: "a2", status: "denied" }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  try {
+    const listed = await listAgentApprovals();
+    assert.equal(listed.approvals.length, 2);
+    await denyAgentApproval("a2", "no");
+    await approveAgentApproval("a1");
+    assert.equal(calls[0].url, "/api/v1/approvals");
+    assert.equal(calls[1].url, "/api/v1/approvals/a2/deny");
+    assert.equal(calls[1].options.method, "POST");
+    assert.equal(JSON.parse(calls[1].options.body).reason, "no");
+    assert.equal(calls[2].url, "/api/v1/approvals/a1/approve");
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("approval error messages distinguish 403/404/409", () => {
+  assert.match(approvalErrorMessage({ status: 403 }, "Одобрение"), /403/);
+  assert.match(approvalErrorMessage({ status: 404 }, "Одобрение"), /404/);
+  assert.match(approvalErrorMessage({ status: 409 }, "Одобрение"), /409/);
+  assert.match(
+    approvalErrorMessage({ code: "approval_already_decided" }, "Отклонение"),
+    /409/,
+  );
 });

@@ -774,6 +774,48 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .approval-text { font-size: 12.5px; font-weight: 650; overflow-wrap: anywhere; }
 .approval-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .approval .meta { font-size: 10.5px; }
+.approval-list { display: grid; gap: 6px; max-height: 240px; overflow: auto; }
+.approval-item {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--faint);
+  border-radius: var(--radius-sm);
+  padding: 7px 8px;
+  background: var(--panel-2);
+  color: var(--text);
+}
+.approval-item strong { font-size: 11px; overflow-wrap: anywhere; }
+.approval-item .meta { color: var(--muted); font-size: 10px; overflow-wrap: anywhere; }
+.approval-item.pending { border-left-color: var(--warn); }
+.approval-item.approved { border-left-color: var(--good); }
+.approval-item.denied { border-left-color: var(--bad); }
+.approval-item.active { border-color: var(--accent); background: var(--accent-soft); }
+.approval-status {
+  justify-self: start;
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+.approval-item.pending .approval-status { color: var(--warn); }
+.approval-item.approved .approval-status { color: var(--good); }
+.approval-item.denied .approval-status { color: var(--bad); }
+.approval-detail {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 9px;
+  display: grid;
+  gap: 7px;
+  background: var(--panel);
+}
+.approval-detail .meta { font-size: 10.5px; overflow-wrap: anywhere; }
+.approval-detail .field { display: grid; gap: 4px; font-size: 10px; color: var(--muted); }
+.approval-detail .field input { width: 100%; }
+.approval-detail .approval-actions { flex-wrap: wrap; }
+#approvals-count { min-width: 2.2em; text-align: center; }
 
 /* ── Session panel: отдельный правый столбец на всю высоту ──────────── */
 

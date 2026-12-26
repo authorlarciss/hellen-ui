@@ -215,7 +215,26 @@ class FakeRuntime(BaseHTTPRequestHandler):
             self._json(200, {"session_id": "s-1", "steps": []})
             return
         if path == "/api/v1/approvals":
-            self._json(200, {"approvals": []})
+            self._json(
+                200,
+                {
+                    "approvals": [
+                        {
+                            "id": "approval_1",
+                            "status": "pending",
+                            "tool_name": "workspace.write",
+                            "tool_call_id": "call-1",
+                            "input_hash": "sha256:abc",
+                        },
+                        {
+                            "id": "approval_denied",
+                            "status": "denied",
+                            "decided_by": "user:denier",
+                            "reason": "no",
+                        },
+                    ]
+                },
+            )
             return
         if path == "/api/v1/approvals/approval_1":
             self._json(
@@ -312,6 +331,23 @@ class FakeRuntime(BaseHTTPRequestHandler):
             return
         if path == "/api/v1/approvals/approval_1/approve":
             self._json(200, {"id": "approval_1", "status": "approved"})
+            return
+        if path == "/api/v1/approvals/approval_denied/deny":
+            self._json(
+                200,
+                {
+                    "id": "approval_denied",
+                    "status": "denied",
+                    "decided_by": "user:denier",
+                    "reason": body.get("reason", ""),
+                },
+            )
+            return
+        if path == "/api/v1/approvals/approval_conflict/approve":
+            self._json(
+                409,
+                {"code": "approval_already_decided", "message": "already decided"},
+            )
             return
         if path == "/api/v1/sessions/s-1/line":
             tip = body.get("tip") or body.get("turn_id")
@@ -547,6 +583,23 @@ def test_runtime_approval_flow(ui: Any) -> None:
     status, _, body = get(port, "/api/v1/approvals/approval_1")
     assert status == 200
     assert json.loads(body)["tool_name"] == "workspace.write"
+
+    status, _, body = get(port, "/api/v1/approvals")
+    assert status == 200
+    listed = json.loads(body)["approvals"]
+    assert [item["id"] for item in listed] == ["approval_1", "approval_denied"]
+
+    status, _, body = post(
+        port,
+        "/api/v1/approvals/approval_denied/deny",
+        {"reason": "no"},
+    )
+    assert status == 200
+    assert json.loads(body)["reason"] == "no"
+
+    status, _, body = post(port, "/api/v1/approvals/approval_conflict/approve", {})
+    assert status == 409
+    assert json.loads(body)["code"] == "approval_already_decided"
 
     status, _, body = post(port, "/api/v1/approvals/approval_1/approve", {})
     assert status == 200
