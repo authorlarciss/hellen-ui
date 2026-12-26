@@ -1238,3 +1238,23 @@ body:not(.agent-mode) .composer-wrap { display: none; }
   .archive-body.has-inspector { grid-template-columns: 1fr; }
   .inspector { position: static; }
 }
+
+
+/* ── Model description generator settings ───────────────────────────── */
+.model-description-settings {
+  margin: 0;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  display: grid;
+  gap: 8px;
+}
+.model-description-settings legend {
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.model-cost-warning { color: var(--warn); }
+#model-description-state[data-configured="true"] { color: var(--warn); }

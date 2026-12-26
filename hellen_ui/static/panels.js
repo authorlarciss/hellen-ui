@@ -2877,6 +2877,26 @@ export class SettingsPanel extends Panel {
           <label class="field">Tools (через запятую; true/false — все/без)
             <textarea id="model-tools" rows="2"></textarea>
           </label>
+          <fieldset class="model-description-settings">
+            <legend>Описания инструментов</legend>
+            <p class="hint left model-cost-warning">
+              Description model вызывает API выбранной модели для описаний tool-шагов
+              и расходует токены API. Пустое поле — генератор описаний выключен.
+            </p>
+            <div class="field-grid">
+              <label class="field">Description model
+                <input id="model-description-model" autocomplete="off"
+                  placeholder="provider/model; пусто — выключено">
+              </label>
+              <label class="field">Description max chars
+                <input id="model-description-max-chars" type="number" min="1" step="1">
+              </label>
+              <label class="field">Description timeout
+                <input id="model-description-timeout" type="number" step="any" min="0">
+              </label>
+            </div>
+            <div id="model-description-state" class="meta"></div>
+          </fieldset>
           <div id="model-restart" class="notice" hidden>Настройки сохранены, требуется перезапуск runtime.</div>
           <div class="setup-actions">
             <button type="submit" id="model-save" class="primary">Сохранить модель</button>
@@ -2928,6 +2948,9 @@ export class SettingsPanel extends Panel {
     this.root.querySelector("#model-settings-form").addEventListener("submit", (event) => {
       event.preventDefault();
       void this.saveModelSettings();
+    });
+    this.root.querySelector("#model-description-model").addEventListener("input", () => {
+      this.renderDescriptionState();
     });
     await this.loadRoles();
     await this.loadModelSettings();
@@ -3166,6 +3189,9 @@ export class SettingsPanel extends Panel {
     set("model-context-window", settings?.context_window ?? "");
     set("model-max-output", settings?.max_output ?? "");
     set("model-tokenizer", settings?.tokenizer ?? "");
+    set("model-description-model", settings?.description_model ?? "");
+    set("model-description-max-chars", settings?.description_max_chars ?? 120);
+    set("model-description-timeout", settings?.description_timeout ?? 5);
     set("model-tools", Array.isArray(settings?.tools)
       ? settings.tools.join(", ")
       : typeof settings?.tools === "boolean"
@@ -3178,6 +3204,7 @@ export class SettingsPanel extends Panel {
     }
     const clear = this.root.querySelector("#model-api-key-clear");
     if (clear) clear.checked = false;
+    this.renderDescriptionState();
     const status = this.root.querySelector("#model-settings-status");
     if (status) {
       status.textContent = [
@@ -3186,6 +3213,8 @@ export class SettingsPanel extends Panel {
         `provider: ${settings?.provider ?? "—"}`,
         `url_configured: ${Boolean(settings?.url_configured)}`,
         `api_key_set: ${Boolean(settings?.api_key_set)}`,
+        `description_configured: ${Boolean(settings?.description_configured)}`,
+        `description_model: ${settings?.description_model ?? "—"}`,
         `saved: ${Boolean(settings?.saved)}`,
         `applied: ${Boolean(settings?.applied)}`,
         `restart_required: ${Boolean(settings?.restart_required)}`,
@@ -3193,6 +3222,17 @@ export class SettingsPanel extends Panel {
     }
     const restart = this.root.querySelector("#model-restart");
     if (restart) restart.hidden = !settings?.restart_required;
+  }
+
+  renderDescriptionState() {
+    const input = this.root?.querySelector("#model-description-model");
+    const state = this.root?.querySelector("#model-description-state");
+    if (!state) return;
+    const value = input?.value.trim() ?? "";
+    state.textContent = value
+      ? `description_configured: true · ${value} (расходует токены API)`
+      : "description_configured: false · пусто — описания выключены";
+    state.dataset.configured = String(Boolean(value));
   }
 
   readModelSettings() {
@@ -3227,6 +3267,9 @@ export class SettingsPanel extends Panel {
       max_output: integer("model-max-output"),
       tokenizer: text("model-tokenizer") || null,
       tools,
+      description_model: text("model-description-model") || null,
+      description_max_chars: integer("model-description-max-chars") ?? 120,
+      description_timeout: positive("model-description-timeout") ?? 5,
     };
     const url = text("model-url");
     if (url) body.url = url;

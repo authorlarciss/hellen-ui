@@ -115,6 +115,10 @@ class FakeRuntime(BaseHTTPRequestHandler):
                     "max_output": 512,
                     "tokenizer": "heuristic",
                     "tools": ["echo"],
+                    "description_model": "desc/desc-1",
+                    "description_max_chars": 80,
+                    "description_timeout": 2.5,
+                    "description_configured": True,
                     "saved": True,
                     "applied": False,
                     "restart_required": True,
@@ -396,6 +400,13 @@ class FakeRuntime(BaseHTTPRequestHandler):
             if body.get("model") == "forbidden":
                 self._json(403, {"code": "forbidden", "message": "scope model.write required"})
                 return
+            if body.get("description_max_chars") == 0:
+                self._json(
+                    400,
+                    {"code": "bad_request", "message": "description_max_chars must be positive"},
+                )
+                return
+            description_model = body.get("description_model")
             self._json(
                 200,
                 {
@@ -404,6 +415,9 @@ class FakeRuntime(BaseHTTPRequestHandler):
                     "provider": "http",
                     "url_configured": True,
                     "api_key_set": True,
+                    "description_max_chars": body.get("description_max_chars", 120),
+                    "description_timeout": body.get("description_timeout", 5.0),
+                    "description_configured": bool(description_model),
                     "saved": True,
                     "applied": False,
                     "restart_required": True,
@@ -713,13 +727,24 @@ def test_model_settings_proxy(ui: Any) -> None:
     payload = json.loads(body)
     assert payload["restart_required"] is True
     assert payload["api_key_set"] is True
+    assert payload["description_model"] == "desc/desc-1"
+    assert payload["description_max_chars"] == 80
+    assert payload["description_timeout"] == 2.5
+    assert payload["description_configured"] is True
     assert "api_key" not in payload
     assert FakeRuntime.auth[-1] == "Bearer secret"
 
     # PUT is the actual model-settings method.
     request = Request(
         f"http://127.0.0.1:{port}/api/v1/model-settings",
-        data=json.dumps({"model": "m3"}).encode(),
+        data=json.dumps(
+            {
+                "model": "m3",
+                "description_model": "desc/desc-2",
+                "description_max_chars": 64,
+                "description_timeout": 1.5,
+            }
+        ).encode(),
         headers={"Content-Type": "application/json", "X-Hellen-Api": "1"},
         method="PUT",
     )
@@ -727,6 +752,10 @@ def test_model_settings_proxy(ui: Any) -> None:
         assert response.status == 200
         updated = json.load(response)
     assert updated["model"] == "m3"
+    assert updated["description_model"] == "desc/desc-2"
+    assert updated["description_max_chars"] == 64
+    assert updated["description_timeout"] == 1.5
+    assert updated["description_configured"] is True
 
 
 def test_blob_upload_download_and_message_attachments(ui: Any) -> None:

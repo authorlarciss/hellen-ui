@@ -307,6 +307,10 @@ test("model settings client reads and updates safe payload", async () => {
         provider: "http",
         url_configured: true,
         api_key_set: true,
+        description_model: "desc/desc-1",
+        description_max_chars: 80,
+        description_timeout: 2.5,
+        description_configured: true,
         saved: true,
         applied: false,
         restart_required: true,
@@ -326,6 +330,9 @@ test("model settings client reads and updates safe payload", async () => {
       max_output: 512,
       tokenizer: "heuristic",
       tools: ["echo"],
+      description_model: "desc/desc-1",
+      description_max_chars: 80,
+      description_timeout: 2.5,
     });
     assert.equal(calls[0].url, "/api/v1/model-settings");
     assert.equal(calls[0].options.method, "GET");
@@ -335,6 +342,9 @@ test("model settings client reads and updates safe payload", async () => {
     assert.equal(body.url, "http://localhost:1/v1");
     assert.equal(body.api_key, "secret");
     assert.equal(body.tools[0], "echo");
+    assert.equal(body.description_model, "desc/desc-1");
+    assert.equal(body.description_max_chars, 80);
+    assert.equal(body.description_timeout, 2.5);
   } finally {
     globalThis.fetch = previousFetch;
   }

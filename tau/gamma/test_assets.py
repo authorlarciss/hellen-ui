@@ -262,6 +262,14 @@ def test_line_and_range_summary_controls() -> None:
     assert "restart_required" in panels
     assert "api_key_set" in panels
     assert "modelErrorText" in panels
+    assert "description_configured" in panels
+    assert "model-description-model" in panels
+    assert "model-description-max-chars" in panels
+    assert "model-description-timeout" in panels
+    assert "model-description-state" in panels
+    assert "model-cost-warning" in panels
+    assert "renderDescriptionState" in panels
+    assert "description_model" in panels
     assert "uploadBlob" in api and "uploadBlob" in panels
     assert "blobUrl" in api and "blobUrl" in panels
     assert "agent-file" in panels
