@@ -25,6 +25,7 @@ import {
 import {
   capabilityLabel,
   contextModeLabel,
+  dedupeApprovals,
   effectiveSessionProfile,
   entityKindLabel,
   extractImageRefs,
@@ -648,4 +649,19 @@ test("tool status resolves partial/unknown/error and error_code with fallback", 
     resolveToolErrorCode({ event: { error_code: "permission_denied" } }),
     "permission_denied",
   );
+});
+
+
+test("dedupeApprovals merges duplicates and drops invalid items", () => {
+  const deduped = dedupeApprovals([
+    { id: "a1", status: "pending", tool_name: "archive" },
+    { id: "a2", status: "denied" },
+    { id: "a1", status: "approved", decided_by: "user:x" },
+    null,
+    { status: "pending" },
+  ]);
+  assert.deepEqual(deduped, [
+    { id: "a1", status: "approved", tool_name: "archive", decided_by: "user:x" },
+    { id: "a2", status: "denied" },
+  ]);
 });

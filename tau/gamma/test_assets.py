@@ -310,6 +310,13 @@ def test_line_and_range_summary_controls() -> None:
     assert "denyQueueApproval" in panels
     assert "approvalErrorMessage" in api
     assert "denyAgentApproval" in panels
+    assert "dedupeApprovals" in panels
+    assert "scheduleApprovalsReload" in panels
+    assert "approvalDetailSeq" in panels
+    assert "approvalsLoadSeq" in panels
+    assert "approvalLimit" in panels
+    assert "approvals-more" in panels
+    assert "clearApprovalReason" in panels
     assert "agent-approval" in panels
     assert "showApproval" in panels
     assert "resolveToolPresentation" in panels

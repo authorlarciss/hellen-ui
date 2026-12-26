@@ -349,6 +349,15 @@ export function capabilityLabel(item) {
   return "";
 }
 
+export function dedupeApprovals(items = []) {
+  const map = new Map();
+  for (const item of Array.isArray(items) ? items : []) {
+    if (!item || typeof item !== "object" || !item.id) continue;
+    map.set(item.id, { ...(map.get(item.id) ?? {}), ...item, id: item.id });
+  }
+  return [...map.values()];
+}
+
 export function extractImageRefs(value) {
   const found = new Map();
   const seen = new Set();
@@ -730,6 +739,12 @@ export class AgentPanel extends Panel {
     this.selectedApprovalId = null;
     this.approvalDetail = null;
     this.approvalsLoading = false;
+    this.approvalsLoadSeq = 0;
+    this.approvalDetailSeq = 0;
+    this.approvalLimit = 20;
+    this.scheduleApprovalsReload = debounce(() => {
+      if (this.root || this.panelRoot) void this.loadApprovals({ quiet: true });
+    }, 250);
     this.drafts = new Map();
     this.queuedSession = null;
     this.setup = { role: "", cwd: DEFAULT_CWD, project: "" };
@@ -796,6 +811,7 @@ export class AgentPanel extends Panel {
           </div>
           <div id="approvals-error" class="error" hidden></div>
           <div id="approvals-list" class="approval-list"></div>
+          <button type="button" id="approvals-more" class="ghost small" hidden>Показать ещё</button>
           <div id="approval-detail" class="approval-detail" hidden>
             <div id="approval-detail-title" class="approval-text"></div>
             <div id="approval-detail-meta" class="meta" hidden></div>
@@ -930,6 +946,10 @@ export class AgentPanel extends Panel {
     });
     this.q("#approvals-refresh").addEventListener("click", () => {
       void this.loadApprovals();
+    });
+    this.q("#approvals-more").addEventListener("click", () => {
+      this.approvalLimit += 20;
+      this.renderApprovals();
     });
     this.q("#approval-approve").addEventListener("click", () => {
       void this.approveQueueApproval();
@@ -2463,16 +2483,20 @@ export class AgentPanel extends Panel {
 
   async loadApprovals({ quiet = false } = {}) {
     if (!quiet) this.showApprovalsError("");
+    const seq = ++this.approvalsLoadSeq;
     this.approvalsLoading = true;
     try {
       const payload = await listAgentApprovals();
-      this.approvals = Array.isArray(payload?.approvals) ? payload.approvals : [];
+      if (seq !== this.approvalsLoadSeq) return;
+      this.approvals = dedupeApprovals(Array.isArray(payload?.approvals) ? payload.approvals : []);
       if (
         this.selectedApprovalId &&
         !this.approvals.some((item) => item.id === this.selectedApprovalId)
       ) {
+        this.approvalDetailSeq += 1;
         this.selectedApprovalId = null;
         this.approvalDetail = null;
+        this.clearApprovalReason();
         this.renderApprovalDetail();
       } else if (this.selectedApprovalId) {
         const selected = this.approvals.find((item) => item.id === this.selectedApprovalId);
@@ -2483,9 +2507,10 @@ export class AgentPanel extends Panel {
       }
       this.renderApprovals();
     } catch (problem) {
+      if (seq !== this.approvalsLoadSeq) return;
       this.showApprovalsError(this.approvalErrorText(problem, "Список approvals"));
     } finally {
-      this.approvalsLoading = false;
+      if (seq === this.approvalsLoadSeq) this.approvalsLoading = false;
     }
   }
 
@@ -2497,6 +2522,8 @@ export class AgentPanel extends Panel {
     if (count) count.textContent = `${pending}/${this.approvals.length}`;
     list.replaceChildren();
     if (this.approvals.length === 0) {
+      const more = this.q("#approvals-more");
+      if (more) more.hidden = true;
       const empty = document.createElement("p");
       empty.className = "muted";
       empty.textContent = "Одобрений нет.";
@@ -2508,7 +2535,21 @@ export class AgentPanel extends Panel {
       const rp = right?.status === "pending" ? 0 : 1;
       return lp - rp;
     });
-    for (const approval of ordered) {
+    let visible = ordered.slice(0, this.approvalLimit);
+    if (
+      this.selectedApprovalId &&
+      !visible.some((item) => item.id === this.selectedApprovalId)
+    ) {
+      const selected = ordered.find((item) => item.id === this.selectedApprovalId);
+      if (selected) visible = [selected, ...visible.slice(0, Math.max(0, this.approvalLimit - 1))];
+    }
+    const more = this.q("#approvals-more");
+    if (more) {
+      const rest = Math.max(0, ordered.length - visible.length);
+      more.hidden = rest === 0;
+      more.textContent = rest > 0 ? `Показать ещё (${rest})` : "Показать ещё";
+    }
+    for (const approval of visible) {
       if (!approval?.id) continue;
       const button = document.createElement("button");
       button.type = "button";
@@ -2536,9 +2577,21 @@ export class AgentPanel extends Panel {
     }
   }
 
+  clearApprovalReason() {
+    const reason = this.q("#approval-deny-reason");
+    if (reason) reason.value = "";
+  }
+
   async selectApproval(approvalId) {
     if (!approvalId) return;
+    const switching = this.selectedApprovalId !== approvalId;
+    const seq = ++this.approvalDetailSeq;
     this.selectedApprovalId = approvalId;
+    if (switching) {
+      this.clearApprovalReason();
+      this.approvalDetail = null;
+      this.renderApprovalDetail();
+    }
     this.showApprovalsError("");
     this.renderApprovals();
     const cached = this.approvals.find((item) => item.id === approvalId) ?? null;
@@ -2548,10 +2601,11 @@ export class AgentPanel extends Panel {
     }
     try {
       const detail = await getAgentApproval(approvalId);
-      if (this.selectedApprovalId !== approvalId) return;
+      if (seq !== this.approvalDetailSeq || this.selectedApprovalId !== approvalId) return;
       this.approvalDetail = { ...(this.approvalDetail ?? {}), ...(detail ?? {}), id: approvalId };
       this.renderApprovalDetail();
     } catch (problem) {
+      if (seq !== this.approvalDetailSeq || this.selectedApprovalId !== approvalId) return;
       this.showApprovalsError(this.approvalErrorText(problem, "Загрузка approval"));
     }
   }
@@ -2598,9 +2652,12 @@ export class AgentPanel extends Panel {
       ...(approval ?? {}),
       id: approvalId,
     };
-    if (index >= 0) this.approvals[index] = merged;
-    else this.approvals.unshift(merged);
+    const next = [...this.approvals];
+    if (index >= 0) next[index] = merged;
+    else next.unshift(merged);
+    this.approvals = dedupeApprovals(next);
     if (this.selectedApprovalId === approvalId) {
+      this.approvalDetailSeq += 1;
       this.approvalDetail = { ...(this.approvalDetail ?? {}), ...merged };
       this.renderApprovalDetail();
     }
@@ -2662,6 +2719,7 @@ export class AgentPanel extends Panel {
         this.pending = null;
         this.hideApproval();
       }
+      this.clearApprovalReason();
       await this.loadApprovals({ quiet: true });
     } catch (problem) {
       this.showApprovalsError(this.approvalErrorText(problem, "Отклонение"));
@@ -2865,7 +2923,8 @@ export class AgentPanel extends Panel {
         this.pending = null;
       }
       this.context?.status?.(`одобрение: ${approvalId}`);
-      void this.loadApprovals({ quiet: true });
+      this.applyApprovalUpdate(approvalId, { ...data, status: data.status ?? "pending" });
+      this.scheduleApprovalsReload();
       return;
     }
     if (type === "approval.decided") {
@@ -2876,7 +2935,7 @@ export class AgentPanel extends Panel {
       } else {
         this.hideApproval();
       }
-      void this.loadApprovals({ quiet: true });
+      this.scheduleApprovalsReload();
       this.pending = null;
       this.context?.status?.(`одобрение ${approvalId ?? ""} решено`);
       if (this.current && data.session_id === this.current) {
