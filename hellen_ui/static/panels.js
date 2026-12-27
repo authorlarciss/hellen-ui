@@ -24,6 +24,7 @@ import {
   listAgents,
   listEntities,
   listSessionInbox,
+  listSessionInvocations,
   listSessionParticipants,
   queueSessionInbox,
   setAgentLineTip,
@@ -392,6 +393,46 @@ export function participantDisplayName(participants, participantId, fallback = n
   if (participantId === "user") return "User";
   if (participantId === "agent") return "agent";
   return String(participantId);
+}
+
+export function dedupeInvocations(items = []) {
+  const map = new Map();
+  for (const item of Array.isArray(items) ? items : []) {
+    if (!item || typeof item !== "object") continue;
+    const id = item.invocation_id ?? item.id;
+    if (!id) continue;
+    map.set(id, { ...(map.get(id) ?? {}), ...item, invocation_id: String(id), id: String(id) });
+  }
+  return [...map.values()];
+}
+
+export function normalizeInvocations(input) {
+  const raw = Array.isArray(input)
+    ? input
+    : input?.invocations ?? input?.items ?? [];
+  return dedupeInvocations(Array.isArray(raw) ? raw : Object.values(raw ?? {}));
+}
+
+export function invocationPath(invocation) {
+  const from = invocation?.from_participant_id || "—";
+  const target =
+    invocation?.target_participant_id || invocation?.participant_id || "?";
+  return `${from} → ${target}`;
+}
+
+export function invocationStatusLabel(status) {
+  const value = String(status ?? "").trim().toLowerCase();
+  if (value === "queued" || value === "running" || value === "completed" || value === "failed") {
+    return value;
+  }
+  return value || "unknown";
+}
+
+export function invocationErrorText(invocation) {
+  const code = invocation?.error_code;
+  const error = invocation?.error;
+  if (code && error) return `${code}: ${error}`;
+  return code || error || "";
 }
 
 export function capabilityLabel(item) {
@@ -835,6 +876,8 @@ export class AgentPanel extends Panel {
     this.participants = [];
     this.participantsSeq = 0;
     this.mentionParticipantId = "";
+    this.invocations = [];
+    this.invocationsSeq = 0;
     this.approvalsLoadSeq = 0;
     this.approvalDetailSeq = 0;
     this.approvalLimit = 20;
@@ -935,6 +978,14 @@ export class AgentPanel extends Panel {
             <button type="button" id="participants-refresh" class="icon-btn" title="Обновить участников">⟳</button>
           </div>
           <div id="session-participants" class="participant-list"></div>
+        </section>
+        <section class="params-section chat-only" id="session-invocations-section">
+          <div class="params-head">
+            <h3>Вызовы агентов</h3>
+            <span id="invocations-count" class="pill">0</span>
+            <button type="button" id="invocations-refresh" class="icon-btn" title="Обновить вызовы">⟳</button>
+          </div>
+          <div id="session-invocations" class="invocation-list"></div>
         </section>
         <section class="params-section chat-only" id="session-profile-section">
           <div class="params-head">
@@ -1056,6 +1107,9 @@ export class AgentPanel extends Panel {
     this.q("#participants-refresh").addEventListener("click", () => {
       void this.loadParticipants();
     });
+    this.q("#invocations-refresh").addEventListener("click", () => {
+      void this.loadInvocations();
+    });
     this.q("#agent-mention").addEventListener("change", (event) => {
       const value = event.target.value;
       const selected = this.participants.find(
@@ -1086,7 +1140,10 @@ export class AgentPanel extends Panel {
     await this.loadRoleOptions();
     await this.loadSessions();
     await this.loadAgents();
-    if (this.current) await this.loadParticipants(this.current);
+    if (this.current) {
+      await this.loadParticipants(this.current);
+      await this.loadInvocations(this.current);
+    }
   }
 
   /* Composer */
@@ -1333,6 +1390,7 @@ export class AgentPanel extends Panel {
     await this.loadSessions();
     await this.loadSessionDetail(this.current);
     await this.loadParticipants(this.current);
+    await this.loadInvocations(this.current);
   }
 
   async loadSessionDetail(id) {
@@ -1384,6 +1442,9 @@ export class AgentPanel extends Panel {
     this.mentionParticipantId = "";
     this.renderParticipants();
     this.renderMentionOptions();
+    this.invocationsSeq += 1;
+    this.invocations = [];
+    this.renderInvocations();
     this.selected.clear();
     this.summarizing = false;
     this.syncRangeButton();
@@ -1405,6 +1466,7 @@ export class AgentPanel extends Panel {
     void this.loadSessionDetail(id);
     void this.loadInbox(id);
     void this.loadParticipants(id);
+    void this.loadInvocations(id);
     this.flushQueuedSession();
   }
 
@@ -1814,6 +1876,20 @@ export class AgentPanel extends Panel {
       targetEl.title = `target_participant_id: ${targetId}`;
       head.append(targetEl);
     }
+    const invocation = this.invocationForTurn(turn);
+    if (invocation) {
+      row.dataset.invocationId = invocation.invocation_id;
+      const invEl = document.createElement("button");
+      invEl.type = "button";
+      invEl.className = `message-invocation status-${invocationStatusLabel(invocation.status)}`;
+      invEl.textContent = `↳ ${invocation.invocation_id} · ${invocationPath(invocation)}`;
+      invEl.title = `invocation ${invocation.invocation_id}`;
+      invEl.addEventListener("click", () => {
+        const target = this.q(`#session-invocations [data-invocation-id="${CSS.escape(invocation.invocation_id)}"]`);
+        target?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      });
+      head.append(invEl);
+    }
     const timeEl = document.createElement("span");
     timeEl.className = "turn-time";
     timeEl.textContent = turn.created_at ?? "";
@@ -2154,6 +2230,162 @@ export class AgentPanel extends Panel {
     this.mentionParticipantId = "";
     const select = this.q("#agent-mention");
     if (select) select.value = "";
+  }
+
+  async loadInvocations(sessionId = this.current) {
+    if (!sessionId) {
+      this.invocations = [];
+      this.renderInvocations();
+      return;
+    }
+    const seq = ++this.invocationsSeq;
+    try {
+      const payload = await listSessionInvocations(sessionId);
+      if (seq !== this.invocationsSeq || this.current !== sessionId) return;
+      this.invocations = normalizeInvocations(payload);
+    } catch (problem) {
+      if (seq !== this.invocationsSeq || this.current !== sessionId) return;
+      if (problem?.status !== 404 && problem?.status !== 503) {
+        this.context?.status?.(`Вызовы недоступны: ${problem.message ?? problem}`);
+      }
+      this.invocations = [];
+    }
+    this.renderInvocations();
+    if (!this.busy && this.allTurns.length > 0) this.renderThreadContent();
+  }
+
+  renderInvocations() {
+    const box = this.q("#session-invocations");
+    if (!box) return;
+    const count = this.q("#invocations-count");
+    if (count) count.textContent = String(this.invocations.length);
+    box.replaceChildren();
+    if (this.invocations.length === 0) {
+      const note = document.createElement("p");
+      note.className = "muted";
+      note.textContent = "Вызовов агентов нет.";
+      box.append(note);
+      return;
+    }
+    for (const invocation of this.invocations) {
+      const id = invocation.invocation_id ?? invocation.id;
+      if (!id) continue;
+      const status = invocationStatusLabel(invocation.status);
+      const item = document.createElement("article");
+      item.className = `invocation-item status-${status}`;
+      item.dataset.invocationId = id;
+      const head = document.createElement("div");
+      head.className = "invocation-head";
+      const path = document.createElement("span");
+      path.className = "invocation-path";
+      path.textContent = invocationPath(invocation);
+      const badgeNode = document.createElement("span");
+      badgeNode.className = `invocation-status status-${status}`;
+      badgeNode.textContent = status;
+      const hop = document.createElement("span");
+      hop.className = "invocation-hop";
+      hop.textContent = `hop ${invocation.hop ?? "?"}`;
+      head.append(path, badgeNode, hop);
+      item.append(head);
+      const idLine = document.createElement("div");
+      idLine.className = "invocation-id meta";
+      idLine.textContent = `invocation_id: ${id}`;
+      item.append(idLine);
+      if (Array.isArray(invocation.chain) && invocation.chain.length > 0) {
+        const chain = document.createElement("div");
+        chain.className = "invocation-chain meta";
+        chain.textContent = `chain: ${invocation.chain.join(" → ")}`;
+        item.append(chain);
+      }
+      const error = invocationErrorText(invocation);
+      if (error) {
+        const errorEl = document.createElement("div");
+        errorEl.className = "invocation-error";
+        errorEl.textContent = error;
+        item.append(errorEl);
+      }
+      const links = [];
+      if (invocation.user_turn_id) {
+        links.push({
+          label: `user turn: ${invocation.user_turn_id}`,
+          title: "Перейти к user turn",
+          run: () => this.focusTurn(invocation.user_turn_id),
+        });
+      }
+      if (invocation.agent_turn_id) {
+        links.push({
+          label: `agent turn: ${invocation.agent_turn_id}`,
+          title: "Перейти к agent turn",
+          run: () => this.focusTurn(invocation.agent_turn_id),
+        });
+      }
+      if (invocation.exchange_id) {
+        links.push({
+          label: `exchange: ${invocation.exchange_id}`,
+          title: "Перейти к exchange",
+          run: () => this.focusExchange(invocation.exchange_id),
+        });
+      }
+      if (links.length > 0) {
+        const row = document.createElement("div");
+        row.className = "invocation-links";
+        for (const link of links) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "invocation-link";
+          button.textContent = link.label;
+          button.title = link.title;
+          button.addEventListener("click", link.run);
+          row.append(button);
+        }
+        item.append(row);
+      }
+      if (invocation.response_text) {
+        const response = document.createElement("div");
+        response.className = "invocation-response";
+        response.textContent = truncateText(invocation.response_text, 240);
+        item.append(response);
+      }
+      box.append(item);
+    }
+  }
+
+  upsertInvocation(invocation) {
+    if (!invocation) return;
+    const id = invocation.invocation_id ?? invocation.id;
+    if (!id) return;
+    const normalized = { ...invocation, invocation_id: String(id), id: String(id) };
+    this.invocations = dedupeInvocations([...this.invocations, normalized]);
+  }
+
+  invocationForTurn(turn) {
+    const turnId = turn?.id;
+    const exchangeId = turn?.exchange_id;
+    if (!turnId && !exchangeId) return null;
+    return (
+      this.invocations.find(
+        (invocation) =>
+          (turnId &&
+            (invocation.user_turn_id === turnId ||
+              invocation.agent_turn_id === turnId)) ||
+          (exchangeId && invocation.exchange_id === exchangeId),
+      ) ?? null
+    );
+  }
+
+  focusTurn(turnId) {
+    if (!turnId) return;
+    const element = this.threadEl()?.querySelector(`[data-turn-id="${CSS.escape(turnId)}"]`);
+    if (!element) return;
+    element.scrollIntoView({ block: "center", behavior: "smooth" });
+    element.classList.add("invocation-linked");
+    setTimeout(() => element.classList.remove("invocation-linked"), 1500);
+  }
+
+  focusExchange(exchangeId) {
+    if (!exchangeId) return;
+    const turn = this.allTurns.find((item) => item.exchange_id === exchangeId);
+    if (turn?.id) this.focusTurn(turn.id);
   }
 
   userInputStepElement(step) {
@@ -3463,6 +3695,28 @@ export class AgentPanel extends Panel {
     if (type === "session.user_input") {
       if (data.session_id && data.session_id !== this.current) return;
       if (this.current) this.scheduleTurnsReload();
+      return;
+    }
+    if (
+      type === "session.participant.invocation.queued" ||
+      type === "session.participant.invocation.started" ||
+      type === "session.participant.invocation.completed" ||
+      type === "session.participant.invocation.failed"
+    ) {
+      if (data.session_id && data.session_id !== this.current) return;
+      const invocationId = data.invocation_id ?? data.id;
+      if (!invocationId) return;
+      this.upsertInvocation({ ...data, invocation_id: invocationId });
+      this.renderInvocations();
+      this.context?.status?.(
+        `invocation ${invocationId}: ${invocationStatusLabel(data.status)}`,
+      );
+      if (
+        type === "session.participant.invocation.completed" ||
+        type === "session.participant.invocation.failed"
+      ) {
+        if (this.current) this.scheduleTurnsReload();
+      }
       return;
     }
     if (type === "session.participant_added" || type === "session.participant_updated") {

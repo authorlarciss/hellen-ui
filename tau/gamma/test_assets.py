@@ -351,6 +351,23 @@ def test_line_and_range_summary_controls() -> None:
     assert "clearMention" in panels
     assert "status-disabled" in read("style.css")
     assert "mention-pick" in read("style.css")
+    assert "listSessionInvocations" in api and "listSessionInvocations" in panels
+    assert "session-invocations" in panels
+    assert "invocation-item" in panels
+    assert "invocation-path" in panels
+    assert "invocation-status" in panels
+    assert "invocation-error" in panels
+    assert "invocation-link" in panels
+    assert "message-invocation" in panels
+    assert "loadInvocations" in panels
+    assert "renderInvocations" in panels
+    assert "invocationForTurn" in panels
+    assert "session.participant.invocation.queued" in api
+    assert "session.participant.invocation.started" in api
+    assert "session.participant.invocation.completed" in api
+    assert "session.participant.invocation.failed" in api
+    assert "invocation-item" in read("style.css")
+    assert "message-invocation" in read("style.css")
     assert "agent-approval" in panels
     assert "showApproval" in panels
     assert "resolveToolPresentation" in panels

@@ -128,6 +128,15 @@ export async function listSessionParticipants(sessionId, includeImplicit = true)
   );
 }
 
+export async function listSessionInvocations(sessionId, status = null) {
+  const params = new URLSearchParams();
+  if (status) params.set("status", status);
+  const suffix = params.toString();
+  return request(
+    `/api/v1/sessions/${encodeURIComponent(sessionId)}/invocations${suffix ? `?${suffix}` : ""}`,
+  );
+}
+
 export async function listAgentRoles() {
   return request("/api/v1/roles");
 }
@@ -446,6 +455,10 @@ export function subscribeRuntimeEvents(onEvent) {
     "session.user_input",
     "session.participant_added",
     "session.participant_updated",
+    "session.participant.invocation.queued",
+    "session.participant.invocation.started",
+    "session.participant.invocation.completed",
+    "session.participant.invocation.failed",
     "agent.created",
     "agent.status",
     "agent.result",

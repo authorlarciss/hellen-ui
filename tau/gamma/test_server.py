@@ -37,6 +37,10 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 b"event: session.user_input.queued\n"
                 b'data: {"event_id":"evt-2","type":"session.user_input.queued",'
                 b'"data":{"session_id":"s-1","message_id":"m1","status":"queued"}}\n\n'
+                b"event: session.participant.invocation.queued\n"
+                b'data: {"event_id":"evt-3","type":"session.participant.invocation.queued",'
+                b'"data":{"session_id":"s-1","invocation_id":"inv-1","status":"queued",'
+                b'"from_participant_id":"alice","target_participant_id":"bob","hop":1}}\n\n'
             )
             self._stream(payload)
             return
@@ -227,6 +231,24 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 },
             )
             return
+        if path == "/api/v1/sessions/s-1/invocations":
+            item = {
+                "invocation_id": "inv-1",
+                "session_id": "s-1",
+                "from_participant_id": "alice",
+                "target_participant_id": "bob",
+                "status": "completed",
+                "hop": 1,
+                "chain": ["alice", "bob"],
+                "error": None,
+                "error_code": None,
+                "user_turn_id": "t-1",
+                "agent_turn_id": "t-2",
+                "exchange_id": "ex-1",
+                "response_text": "done",
+            }
+            self._json(200, {"session_id": "s-1", "invocations": [item], "items": [item]})
+            return
         if path == "/api/v1/sessions/s-1/participants":
             self._json(
                 200,
@@ -399,6 +421,24 @@ class FakeRuntime(BaseHTTPRequestHandler):
             return
         if path == "/api/v1/entities":
             self._json(405, {"code": "readonly", "message": "archive readonly"})
+            return
+        if path == "/api/v1/sessions/s-1/invocations":
+            item = {
+                "invocation_id": "inv-1",
+                "session_id": "s-1",
+                "from_participant_id": "alice",
+                "target_participant_id": "bob",
+                "status": "completed",
+                "hop": 1,
+                "chain": ["alice", "bob"],
+                "error": None,
+                "error_code": None,
+                "user_turn_id": "t-1",
+                "agent_turn_id": "t-2",
+                "exchange_id": "ex-1",
+                "response_text": "done",
+            }
+            self._json(200, {"session_id": "s-1", "invocations": [item], "items": [item]})
             return
         if path == "/api/v1/sessions/s-1/participants":
             self._json(
@@ -835,6 +875,7 @@ def test_runtime_stream_and_events_proxy(ui: Any) -> None:
     assert headers["X-Hellen-Api"] == "1"
     assert b"event: approval.created" in events_body
     assert b"event: session.user_input.queued" in events_body
+    assert b"event: session.participant.invocation.queued" in events_body
 
 
 def test_roles_line_and_range_summaries(ui: Any) -> None:
@@ -977,6 +1018,15 @@ def test_blob_upload_download_and_message_attachments(ui: Any) -> None:
 def test_inbox_proxy(ui: Any) -> None:
     server, _ = ui
     port = server.server_address[1]
+
+    status, _, body = get(port, "/api/v1/sessions/s-1/invocations")
+    assert status == 200
+    invocations = json.loads(body)["invocations"]
+    assert invocations[0]["invocation_id"] == "inv-1"
+    assert invocations[0]["from_participant_id"] == "alice"
+    assert invocations[0]["target_participant_id"] == "bob"
+    assert invocations[0]["hop"] == 1
+    assert invocations[0]["exchange_id"] == "ex-1"
 
     status, _, body = get(port, "/api/v1/sessions/s-1/participants")
     assert status == 200

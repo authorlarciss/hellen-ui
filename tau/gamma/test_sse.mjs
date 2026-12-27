@@ -16,6 +16,7 @@ import {
   listAgentApprovals,
   listAgents,
   listSessionInbox,
+  listSessionInvocations,
   listSessionParticipants,
   mapStreamEvent,
   queueSessionInbox,
@@ -40,8 +41,12 @@ import {
   findModelMetadata,
   formatContextChars,
   formatModelTools,
+  invocationErrorText,
+  invocationPath,
+  invocationStatusLabel,
   isSessionKind,
   normalizeDescriptionSource,
+  normalizeInvocations,
   normalizeParticipants,
   participantDisplayName,
   resolveToolErrorCode,
@@ -158,6 +163,11 @@ test("subscribeRuntimeEvents unwraps runtime envelopes and closes", () => {
       type: "session.participant_added",
       data: { session_id: "s1", participant: { participant_id: "alice" } },
     });
+    source.emit("session.participant.invocation.queued", {
+      event_id: "evt-7",
+      type: "session.participant.invocation.queued",
+      data: { invocation_id: "inv-1", session_id: "s1", status: "queued" },
+    });
 
     assert.deepEqual(
       received.map((event) => event.type),
@@ -168,6 +178,7 @@ test("subscribeRuntimeEvents unwraps runtime envelopes and closes", () => {
         "session.message_sent",
         "session.user_input.queued",
         "session.participant_added",
+        "session.participant.invocation.queued",
       ],
     );
     assert.equal(received[0].data.approval_id, "a1");
@@ -851,6 +862,67 @@ test("participants API and mention payload in stream request", async () => {
     const body = JSON.parse(calls[1].options.body);
     assert.equal(body.participant_id, "alice");
     assert.equal(body.target_participant_id, "alice");
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+
+test("invocation helpers normalize chains and errors", () => {
+  const normalized = normalizeInvocations({
+    invocations: [
+      {
+        invocation_id: "inv-1",
+        from_participant_id: "alice",
+        target_participant_id: "bob",
+        status: "running",
+        hop: 2,
+        chain: ["alice", "bob"],
+        error_code: "timeout",
+        error: "too slow",
+      },
+      { invocation_id: "inv-1", status: "completed" },
+      { id: "inv-2", status: "failed", error_code: "participant_disabled" },
+    ],
+  });
+  assert.equal(normalized.length, 2);
+  assert.equal(normalized[0].status, "completed");
+  assert.equal(invocationPath(normalized[0]), "alice → bob");
+  assert.equal(invocationStatusLabel("running"), "running");
+  assert.equal(invocationStatusLabel("weird"), "weird");
+  assert.equal(invocationErrorText(normalized[0]), "timeout: too slow");
+  assert.equal(invocationErrorText(normalized[1]), "participant_disabled");
+  assert.equal(invocationStatusLabel(undefined), "unknown");
+});
+
+test("invocations API lists session invocations", async () => {
+  const previousFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, options });
+    return new Response(
+      JSON.stringify({
+        invocations: [
+          {
+            invocation_id: "inv-1",
+            session_id: "s1",
+            from_participant_id: "alice",
+            target_participant_id: "bob",
+            status: "completed",
+            hop: 1,
+            user_turn_id: "t-user",
+            agent_turn_id: "t-alice",
+            exchange_id: "ex-1",
+          },
+        ],
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  };
+  try {
+    const payload = await listSessionInvocations("s1");
+    assert.equal(payload.invocations[0].invocation_id, "inv-1");
+    assert.equal(calls[0].url, "/api/v1/sessions/s1/invocations");
   } finally {
     globalThis.fetch = previousFetch;
   }
