@@ -402,6 +402,10 @@ def test_line_and_range_summary_controls() -> None:
     assert "createCompaction" in panels
     assert "compactionErrorMessage" in panels
     assert "parseCompactionPrefix" in panels
+    assert "scheduleCompactionsReload" in panels
+    assert "session.compaction.created" in api
+    assert "compaction.created" in api
+    assert "session.compaction_created" in api
     assert "compaction-item" in read("style.css")
     assert "listSessionShellJobs" in api and "listSessionShellJobs" in panels
     assert "getSessionShellJobOutput" in api and "getSessionShellJobOutput" in panels

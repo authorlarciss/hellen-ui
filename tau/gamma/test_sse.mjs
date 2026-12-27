@@ -183,6 +183,11 @@ test("subscribeRuntimeEvents unwraps runtime envelopes and closes", () => {
       type: "session.participant.invocation.queued",
       data: { invocation_id: "inv-1", session_id: "s1", status: "queued" },
     });
+    source.emit("session.compaction.created", {
+      event_id: "evt-8",
+      type: "session.compaction.created",
+      data: { session_id: "s1", compaction: { id: "cmp-1" } },
+    });
 
     assert.deepEqual(
       received.map((event) => event.type),
@@ -194,6 +199,7 @@ test("subscribeRuntimeEvents unwraps runtime envelopes and closes", () => {
         "session.user_input.queued",
         "session.participant_added",
         "session.participant.invocation.queued",
+        "session.compaction.created",
       ],
     );
     assert.equal(received[0].data.approval_id, "a1");
@@ -978,6 +984,11 @@ test("compaction helpers parse prefix, normalize and map errors", () => {
   assert.equal(normalized.length, 2);
   assert.equal(normalized[0].status, "stale");
   assert.equal(normalized[0].turn_ids[0], "t-1");
+  const fromEvent = normalizeCompactions({
+    compaction: { id: "cmp-9", owner: "shared", turn_ids: ["t-9"] },
+  });
+  assert.equal(fromEvent[0].id, "cmp-9");
+  assert.equal(fromEvent[0].turn_ids[0], "t-9");
   assert.equal(parseCompactionPrefix(""), null);
   assert.equal(parseCompactionPrefix("3"), 3);
   assert.deepEqual(parseCompactionPrefix("t-1, t-2"), ["t-1", "t-2"]);

@@ -462,9 +462,15 @@ export function invocationErrorText(invocation) {
 }
 
 export function normalizeCompactions(input) {
+  const nested =
+    input?.compaction ??
+    input?.checkpoint ??
+    (input && typeof input === "object" && (input.id || input.checkpoint_id) ? input : null);
   const raw = Array.isArray(input)
     ? input
-    : input?.compactions ?? input?.checkpoints ?? input?.items ?? [];
+    : nested
+      ? [nested]
+      : input?.compactions ?? input?.checkpoints ?? input?.items ?? [];
   const map = new Map();
   for (const item of Array.isArray(raw) ? raw : Object.values(raw ?? {})) {
     if (!item || typeof item !== "object") continue;
@@ -1012,6 +1018,9 @@ export class AgentPanel extends Panel {
     this.compactions = [];
     this.compactionsSeq = 0;
     this.compactionsAvailable = true;
+    this.scheduleCompactionsReload = debounce(() => {
+      if (this.current) void this.loadCompactions(this.current);
+    }, 250);
     this.shellJobs = [];
     this.shellJobsSeq = 0;
     this.shellJobsAvailable = true;
@@ -4360,6 +4369,26 @@ export class AgentPanel extends Panel {
     if (type === "session.user_input") {
       if (data.session_id && data.session_id !== this.current) return;
       if (this.current) this.scheduleTurnsReload();
+      return;
+    }
+    if (
+      type === "session.compaction.created" ||
+      type === "compaction.created" ||
+      type === "session.compaction_created"
+    ) {
+      const sessionId =
+        data.session_id ??
+        data.compaction?.session_id ??
+        data.checkpoint?.session_id;
+      if (sessionId && sessionId !== this.current) return;
+      if (!this.current) return;
+      const item = data.compaction ?? data.checkpoint ?? data;
+      if (item && typeof item === "object" && (item.id || item.checkpoint_id)) {
+        this.compactions = normalizeCompactions([...this.compactions, item]);
+        this.compactionsAvailable = true;
+        this.renderCompactions();
+      }
+      this.scheduleCompactionsReload();
       return;
     }
     if (
