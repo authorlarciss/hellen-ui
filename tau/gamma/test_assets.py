@@ -368,6 +368,26 @@ def test_line_and_range_summary_controls() -> None:
     assert "session.participant.invocation.failed" in api
     assert "invocation-item" in read("style.css")
     assert "message-invocation" in read("style.css")
+    assert "listSessionCompactions" in api and "listSessionCompactions" in panels
+    assert "createSessionCompaction" in api and "createSessionCompaction" in panels
+    assert "session-compactions" in panels
+    assert "compaction-item" in panels
+    assert "compaction-owner" in panels
+    assert "compaction-status" in panels
+    assert "compaction-sealed" in panels
+    assert "compaction-coverage" in panels
+    assert "compaction-tip" in panels
+    assert "compaction-hash" in panels
+    assert "compaction-created" in panels
+    assert "compaction-form" in panels
+    assert "compaction-text" in panels
+    assert "compaction-prefix" in panels
+    assert "loadCompactions" in panels
+    assert "renderCompactions" in panels
+    assert "createCompaction" in panels
+    assert "compactionErrorMessage" in panels
+    assert "parseCompactionPrefix" in panels
+    assert "compaction-item" in read("style.css")
     assert "agent-approval" in panels
     assert "showApproval" in panels
     assert "resolveToolPresentation" in panels

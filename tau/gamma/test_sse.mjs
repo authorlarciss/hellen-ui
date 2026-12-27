@@ -9,12 +9,14 @@ import {
   blobUrl,
   cancelSessionInbox,
   createRole,
+  createSessionCompaction,
   debounce,
   denyAgentApproval,
   getAgentApproval,
   getModelSettings,
   listAgentApprovals,
   listAgents,
+  listSessionCompactions,
   listSessionInbox,
   listSessionInvocations,
   listSessionParticipants,
@@ -29,6 +31,8 @@ import {
 } from "../../hellen_ui/static/api.js";
 import {
   capabilityLabel,
+  compactionErrorMessage,
+  compactionStatusLabel,
   contextModeLabel,
   dedupeApprovals,
   dedupeInboxItems,
@@ -45,9 +49,11 @@ import {
   invocationPath,
   invocationStatusLabel,
   isSessionKind,
+  normalizeCompactions,
   normalizeDescriptionSource,
   normalizeInvocations,
   normalizeParticipants,
+  parseCompactionPrefix,
   participantDisplayName,
   resolveToolErrorCode,
   resolveToolPresentation,
@@ -923,6 +929,74 @@ test("invocations API lists session invocations", async () => {
     const payload = await listSessionInvocations("s1");
     assert.equal(payload.invocations[0].invocation_id, "inv-1");
     assert.equal(calls[0].url, "/api/v1/sessions/s1/invocations");
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+
+test("compaction helpers parse prefix, normalize and map errors", () => {
+  const normalized = normalizeCompactions({
+    compactions: [
+      {
+        id: "cmp-1",
+        owner: "shared",
+        status: "active",
+        sealed: true,
+        turn_ids: ["t-1", "t-2"],
+        tip: "t-2",
+        source_hash: "sha256:abc",
+        created_at: "2026-12-26T00:00:00+00:00",
+        text: "summary",
+      },
+      { checkpoint_id: "cmp-1", status: "stale" },
+      { id: "cmp-2", status: "sealed", sealed: false },
+    ],
+  });
+  assert.equal(normalized.length, 2);
+  assert.equal(normalized[0].status, "stale");
+  assert.equal(normalized[0].turn_ids[0], "t-1");
+  assert.equal(parseCompactionPrefix(""), null);
+  assert.equal(parseCompactionPrefix("3"), 3);
+  assert.deepEqual(parseCompactionPrefix("t-1, t-2"), ["t-1", "t-2"]);
+  assert.equal(compactionStatusLabel("superseded"), "superseded");
+  assert.equal(compactionStatusLabel(undefined), "unknown");
+  assert.match(compactionErrorMessage({ status: 400 }, "Создание"), /400/);
+  assert.match(compactionErrorMessage({ status: 404 }, "Создание"), /404/);
+  assert.match(compactionErrorMessage({ status: 403 }, "Создание"), /403/);
+});
+
+test("compactions API client lists and creates checkpoints", async () => {
+  const previousFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, options });
+    if (options?.method === "POST") {
+      return new Response(
+        JSON.stringify({ id: "cmp-1", status: "active", checkpoint: { id: "cmp-1" } }),
+        { status: 201, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    return new Response(
+      JSON.stringify({ compactions: [{ id: "cmp-1", owner: "shared", status: "active" }] }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  };
+  try {
+    const listed = await listSessionCompactions("s1");
+    assert.equal(listed.compactions[0].id, "cmp-1");
+    await createSessionCompaction("s1", {
+      text: "summary",
+      prefix: 2,
+      owner: "participant:alice",
+    });
+    assert.equal(calls[0].url, "/api/v1/sessions/s1/compactions");
+    assert.equal(calls[1].url, "/api/v1/sessions/s1/compactions");
+    assert.equal(calls[1].options.method, "POST");
+    const body = JSON.parse(calls[1].options.body);
+    assert.equal(body.text, "summary");
+    assert.equal(body.prefix, 2);
+    assert.equal(body.owner, "participant:alice");
   } finally {
     globalThis.fetch = previousFetch;
   }

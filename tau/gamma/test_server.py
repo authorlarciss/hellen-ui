@@ -231,8 +231,34 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 },
             )
             return
-        if path == "/api/v1/sessions/s-1/invocations":
+        if path == "/api/v1/sessions/s-1/compactions":
             item = {
+                "id": "cmp-1",
+                "checkpoint_id": "cmp-1",
+                "session_id": "s-1",
+                "owner": "shared",
+                "participant_id": None,
+                "status": "active",
+                "sealed": True,
+                "is_sealed": True,
+                "turn_ids": ["t-1", "t-2"],
+                "tip": "t-2",
+                "source_hash": "sha256:abc",
+                "text": "compaction summary",
+                "created_at": "2026-12-26T00:00:00+00:00",
+            }
+            self._json(
+                200,
+                {
+                    "session_id": "s-1",
+                    "compactions": [item],
+                    "checkpoints": [item],
+                    "items": [item],
+                },
+            )
+            return
+        if path == "/api/v1/sessions/s-1/invocations":
+            invocation_item: dict[str, Any] = {
                 "invocation_id": "inv-1",
                 "session_id": "s-1",
                 "from_participant_id": "alice",
@@ -247,7 +273,10 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 "exchange_id": "ex-1",
                 "response_text": "done",
             }
-            self._json(200, {"session_id": "s-1", "invocations": [item], "items": [item]})
+            self._json(
+                200,
+                {"session_id": "s-1", "invocations": [invocation_item], "items": [invocation_item]},
+            )
             return
         if path == "/api/v1/sessions/s-1/participants":
             self._json(
@@ -422,8 +451,27 @@ class FakeRuntime(BaseHTTPRequestHandler):
         if path == "/api/v1/entities":
             self._json(405, {"code": "readonly", "message": "archive readonly"})
             return
-        if path == "/api/v1/sessions/s-1/invocations":
+        if path == "/api/v1/sessions/s-1/compactions":
+            if not str(body.get("text", "")).strip():
+                self._json(400, {"code": "bad_request", "message": "text is required"})
+                return
             item = {
+                "id": "cmp-2",
+                "checkpoint_id": "cmp-2",
+                "session_id": "s-1",
+                "owner": body.get("owner") or "shared",
+                "status": "active",
+                "sealed": True,
+                "turn_ids": ["t-1"],
+                "tip": "t-1",
+                "source_hash": "sha256:def",
+                "text": body.get("text"),
+                "created_at": "2026-12-26T00:00:01+00:00",
+            }
+            self._json(201, {**item, "checkpoint": dict(item), "compaction": dict(item)})
+            return
+        if path == "/api/v1/sessions/s-1/invocations":
+            invocation_item: dict[str, Any] = {
                 "invocation_id": "inv-1",
                 "session_id": "s-1",
                 "from_participant_id": "alice",
@@ -438,7 +486,10 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 "exchange_id": "ex-1",
                 "response_text": "done",
             }
-            self._json(200, {"session_id": "s-1", "invocations": [item], "items": [item]})
+            self._json(
+                200,
+                {"session_id": "s-1", "invocations": [invocation_item], "items": [invocation_item]},
+            )
             return
         if path == "/api/v1/sessions/s-1/participants":
             self._json(
@@ -1055,6 +1106,34 @@ def test_inbox_proxy(ui: Any) -> None:
     status, _, body = post(port, "/api/v1/sessions/s-1/inbox/m1/cancel", {})
     assert status == 200
     assert json.loads(body)["status"] == "cancelled"
+
+
+def test_compactions_proxy(ui: Any) -> None:
+    server, _ = ui
+    port = server.server_address[1]
+
+    status, _, body = get(port, "/api/v1/sessions/s-1/compactions")
+    assert status == 200
+    compactions = json.loads(body)["compactions"]
+    assert compactions[0]["owner"] == "shared"
+    assert compactions[0]["sealed"] is True
+    assert compactions[0]["turn_ids"] == ["t-1", "t-2"]
+    assert compactions[0]["tip"] == "t-2"
+    assert compactions[0]["source_hash"] == "sha256:abc"
+
+    status, _, body = post(
+        port,
+        "/api/v1/sessions/s-1/compactions",
+        {"text": "new summary", "prefix": 1, "owner": "shared"},
+    )
+    assert status == 201
+    created = json.loads(body)
+    assert created["id"] == "cmp-2"
+    assert created["text"] == "new summary"
+
+    status, _, body = post(port, "/api/v1/sessions/s-1/compactions", {"text": " "})
+    assert status == 400
+    assert json.loads(body)["code"] == "bad_request"
 
 
 def test_readonly_and_unknown(ui: Any) -> None:

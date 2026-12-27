@@ -1474,3 +1474,48 @@ body:not(.agent-mode) .composer-wrap { display: none; }
 }
 .message-invocation.status-failed { color: var(--bad); border-color: var(--bad-line); background: var(--bad-soft); }
 .message.invocation-linked { box-shadow: 0 0 0 1px var(--accent) inset; }
+
+/* ── Compaction checkpoints (ADR-0011) ──────────────────────────────── */
+.compaction-list { display: grid; gap: 7px; }
+.compaction-item {
+  border: 1px solid var(--line-soft);
+  border-left: 3px solid var(--accent-line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  padding: 7px 9px;
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.compaction-item.status-active { border-left-color: var(--good-line); }
+.compaction-item.status-sealed { border-left-color: var(--accent); }
+.compaction-item.status-superseded { border-left-color: var(--faint); opacity: 0.8; }
+.compaction-item.status-stale { border-left-color: var(--warn); }
+.compaction-item.status-unknown { border-left-color: var(--bad-line); }
+.compaction-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.compaction-owner { font-size: 11px; font-weight: 650; color: var(--text); overflow-wrap: anywhere; }
+.compaction-status, .compaction-sealed {
+  border: 1px solid var(--line);
+  border-radius: var(--pill);
+  padding: 1px 6px;
+  font-size: 9px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.compaction-status.status-active { color: var(--good); border-color: var(--good-line); }
+.compaction-status.status-sealed { color: var(--accent); border-color: var(--accent-line); }
+.compaction-status.status-superseded { color: var(--faint); }
+.compaction-status.status-stale { color: var(--warn); border-color: var(--warn-line); background: #1b170e; }
+.compaction-status.status-unknown { color: var(--bad); border-color: var(--bad-line); }
+.compaction-sealed.is-sealed { color: var(--good); border-color: var(--good-line); }
+.compaction-sealed.is-open { color: var(--warn); border-color: var(--warn-line); }
+.compaction-coverage, .compaction-tip, .compaction-hash, .compaction-created {
+  color: var(--muted);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+.compaction-hash { font-family: var(--mono); }
+.compaction-text { font-size: 11px; color: #cbd6e4; overflow-wrap: anywhere; white-space: pre-wrap; }
+.compaction-create { margin-top: 8px; }
+.compaction-create > summary { cursor: pointer; color: var(--muted); font-size: 10px; }
+.compaction-create form { display: grid; gap: 7px; margin-top: 7px; }

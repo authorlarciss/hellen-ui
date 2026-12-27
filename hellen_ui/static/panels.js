@@ -7,6 +7,7 @@ import {
   cancelSessionInbox,
   createAgentRangeSummary,
   createAgentSession,
+  createSessionCompaction,
   createRole,
   debounce,
   denyAgentApproval,
@@ -23,6 +24,7 @@ import {
   listAgentSessions,
   listAgents,
   listEntities,
+  listSessionCompactions,
   listSessionInbox,
   listSessionInvocations,
   listSessionParticipants,
@@ -433,6 +435,63 @@ export function invocationErrorText(invocation) {
   const error = invocation?.error;
   if (code && error) return `${code}: ${error}`;
   return code || error || "";
+}
+
+export function normalizeCompactions(input) {
+  const raw = Array.isArray(input)
+    ? input
+    : input?.compactions ?? input?.checkpoints ?? input?.items ?? [];
+  const map = new Map();
+  for (const item of Array.isArray(raw) ? raw : Object.values(raw ?? {})) {
+    if (!item || typeof item !== "object") continue;
+    const id = item.id ?? item.checkpoint_id;
+    if (!id) continue;
+    map.set(String(id), {
+      ...(map.get(String(id)) ?? {}),
+      ...item,
+      id: String(id),
+      checkpoint_id: String(item.checkpoint_id ?? id),
+    });
+  }
+  return [...map.values()];
+}
+
+export function parseCompactionPrefix(raw) {
+  const text = String(raw ?? "").trim();
+  if (!text) return null;
+  if (/^\d+$/.test(text)) return Number(text);
+  return text.split(/[\s,]+/).map((item) => item.trim()).filter(Boolean);
+}
+
+export function compactionStatusLabel(status) {
+  const value = String(status ?? "").trim().toLowerCase();
+  if (
+    value === "active" ||
+    value === "sealed" ||
+    value === "superseded" ||
+    value === "stale" ||
+    value === "unknown"
+  ) {
+    return value;
+  }
+  return value || "unknown";
+}
+
+export function compactionErrorMessage(problem, action = "Compaction") {
+  const status = problem?.status;
+  const code = problem?.code;
+  if (status === 403 || code === "forbidden") return `${action}: нет прав (403)`;
+  if (
+    status === 404 ||
+    code === "compaction_not_found" ||
+    code === "session_not_found" ||
+    code === "participant_not_found"
+  ) {
+    return `${action}: не найдено (404)`;
+  }
+  if (status === 400 || code === "bad_request") return `${action}: ошибка валидации (400)`;
+  if (status === 409 || code === "compaction_exists") return `${action}: конфликт (409)`;
+  return `${action}: ${problem?.message ?? problem}`;
 }
 
 export function capabilityLabel(item) {
@@ -878,6 +937,9 @@ export class AgentPanel extends Panel {
     this.mentionParticipantId = "";
     this.invocations = [];
     this.invocationsSeq = 0;
+    this.compactions = [];
+    this.compactionsSeq = 0;
+    this.compactionsAvailable = true;
     this.approvalsLoadSeq = 0;
     this.approvalDetailSeq = 0;
     this.approvalLimit = 20;
@@ -986,6 +1048,34 @@ export class AgentPanel extends Panel {
             <button type="button" id="invocations-refresh" class="icon-btn" title="Обновить вызовы">⟳</button>
           </div>
           <div id="session-invocations" class="invocation-list"></div>
+        </section>
+        <section class="params-section chat-only" id="session-compactions-section">
+          <div class="params-head">
+            <h3>Compaction checkpoints</h3>
+            <span id="compactions-count" class="pill">0</span>
+            <button type="button" id="compactions-refresh" class="icon-btn" title="Обновить checkpoints">⟳</button>
+          </div>
+          <div id="compactions-error" class="error" hidden></div>
+          <div id="session-compactions" class="compaction-list"></div>
+          <details id="compaction-create-details" class="compaction-create" hidden>
+            <summary>Создать checkpoint</summary>
+            <form id="compaction-form">
+              <label class="field">Text
+                <textarea id="compaction-text" rows="2" placeholder="Краткое содержание покрытых turn'ов"></textarea>
+              </label>
+              <div class="field-grid">
+                <label class="field">Prefix
+                  <input id="compaction-prefix" placeholder="1 или t-1,t-2" autocomplete="off">
+                </label>
+                <label class="field">Owner
+                  <input id="compaction-owner" placeholder="shared / participant:alice" autocomplete="off">
+                </label>
+              </div>
+              <div class="setup-actions">
+                <button type="submit" id="compaction-save" class="primary small">Создать checkpoint</button>
+              </div>
+            </form>
+          </details>
         </section>
         <section class="params-section chat-only" id="session-profile-section">
           <div class="params-head">
@@ -1110,6 +1200,13 @@ export class AgentPanel extends Panel {
     this.q("#invocations-refresh").addEventListener("click", () => {
       void this.loadInvocations();
     });
+    this.q("#compactions-refresh").addEventListener("click", () => {
+      void this.loadCompactions();
+    });
+    this.q("#compaction-form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      void this.createCompaction();
+    });
     this.q("#agent-mention").addEventListener("change", (event) => {
       const value = event.target.value;
       const selected = this.participants.find(
@@ -1143,6 +1240,7 @@ export class AgentPanel extends Panel {
     if (this.current) {
       await this.loadParticipants(this.current);
       await this.loadInvocations(this.current);
+      await this.loadCompactions(this.current);
     }
   }
 
@@ -1391,6 +1489,7 @@ export class AgentPanel extends Panel {
     await this.loadSessionDetail(this.current);
     await this.loadParticipants(this.current);
     await this.loadInvocations(this.current);
+    await this.loadCompactions(this.current);
   }
 
   async loadSessionDetail(id) {
@@ -1445,6 +1544,10 @@ export class AgentPanel extends Panel {
     this.invocationsSeq += 1;
     this.invocations = [];
     this.renderInvocations();
+    this.compactionsSeq += 1;
+    this.compactions = [];
+    this.compactionsAvailable = true;
+    this.renderCompactions();
     this.selected.clear();
     this.summarizing = false;
     this.syncRangeButton();
@@ -1467,6 +1570,7 @@ export class AgentPanel extends Panel {
     void this.loadInbox(id);
     void this.loadParticipants(id);
     void this.loadInvocations(id);
+    void this.loadCompactions(id);
     this.flushQueuedSession();
   }
 
@@ -2386,6 +2490,136 @@ export class AgentPanel extends Panel {
     if (!exchangeId) return;
     const turn = this.allTurns.find((item) => item.exchange_id === exchangeId);
     if (turn?.id) this.focusTurn(turn.id);
+  }
+
+  showCompactionsError(message) {
+    const error = this.q("#compactions-error");
+    if (!error) return;
+    error.hidden = message === "";
+    error.textContent = message;
+  }
+
+  async loadCompactions(sessionId = this.current) {
+    if (!sessionId) {
+      this.compactions = [];
+      this.renderCompactions();
+      return;
+    }
+    const seq = ++this.compactionsSeq;
+    this.showCompactionsError("");
+    try {
+      const payload = await listSessionCompactions(sessionId);
+      if (seq !== this.compactionsSeq || this.current !== sessionId) return;
+      this.compactions = normalizeCompactions(payload);
+      this.compactionsAvailable = true;
+    } catch (problem) {
+      if (seq !== this.compactionsSeq || this.current !== sessionId) return;
+      this.compactions = [];
+      if (problem?.status === 404 || problem?.status === 503) {
+        this.compactionsAvailable = false;
+        this.showCompactionsError("");
+      } else {
+        this.showCompactionsError(compactionErrorMessage(problem, "Список checkpoints"));
+      }
+    }
+    this.renderCompactions();
+  }
+
+  renderCompactions() {
+    const box = this.q("#session-compactions");
+    if (!box) return;
+    const count = this.q("#compactions-count");
+    if (count) count.textContent = String(this.compactions.length);
+    const form = this.q("#compaction-create-details");
+    if (form) form.hidden = !this.compactionsAvailable;
+    box.replaceChildren();
+    if (this.compactions.length === 0) {
+      const note = document.createElement("p");
+      note.className = "muted";
+      note.textContent = "Checkpoint'ов нет.";
+      box.append(note);
+      return;
+    }
+    for (const item of this.compactions) {
+      const status = compactionStatusLabel(item.status);
+      const sealed = Boolean(item.sealed ?? item.is_sealed);
+      const row = document.createElement("article");
+      row.className = `compaction-item status-${status}`;
+      row.dataset.compactionId = item.id;
+      const head = document.createElement("div");
+      head.className = "compaction-head";
+      const owner = document.createElement("span");
+      owner.className = "compaction-owner";
+      owner.textContent = item.owner || "shared";
+      const badgeNode = document.createElement("span");
+      badgeNode.className = `compaction-status status-${status}`;
+      badgeNode.textContent = status;
+      const sealedBadge = document.createElement("span");
+      sealedBadge.className = `compaction-sealed ${sealed ? "is-sealed" : "is-open"}`;
+      sealedBadge.textContent = sealed ? "sealed" : "open";
+      head.append(owner, badgeNode, sealedBadge);
+      row.append(head);
+      const ids = Array.isArray(item.turn_ids) ? item.turn_ids.map(String) : [];
+      const coverage = document.createElement("div");
+      coverage.className = "compaction-coverage meta";
+      coverage.textContent = ids.length
+        ? `turns: ${ids.length} · ${truncateText(ids.join(", "), 160)}`
+        : "turns: —";
+      coverage.title = ids.join(", ");
+      row.append(coverage);
+      const tip = item.tip ?? item.snapshot?.tip ?? "";
+      const tipEl = document.createElement("div");
+      tipEl.className = "compaction-tip meta";
+      tipEl.textContent = `tip: ${tip || "—"}`;
+      row.append(tipEl);
+      const sourceHash = item.source_hash ?? item.snapshot?.line_hash ?? "";
+      const hashEl = document.createElement("div");
+      hashEl.className = "compaction-hash meta";
+      hashEl.textContent = `source_hash: ${truncateText(sourceHash || "—", 48)}`;
+      hashEl.title = sourceHash;
+      row.append(hashEl);
+      const created = item.created_at ?? "";
+      const createdEl = document.createElement("div");
+      createdEl.className = "compaction-created meta";
+      createdEl.textContent = `created_at: ${(created && timeLabel(created)) || created || "—"}`;
+      createdEl.title = created;
+      row.append(createdEl);
+      if (item.text) {
+        const textEl = document.createElement("div");
+        textEl.className = "compaction-text";
+        textEl.textContent = truncateText(item.text, 240);
+        row.append(textEl);
+      }
+      box.append(row);
+    }
+  }
+
+  async createCompaction() {
+    if (!this.current) return;
+    const text = this.q("#compaction-text")?.value.trim() ?? "";
+    const prefix = parseCompactionPrefix(this.q("#compaction-prefix")?.value ?? "");
+    const owner = this.q("#compaction-owner")?.value.trim() ?? "";
+    if (!text) {
+      this.showCompactionsError("Compaction: text обязателен");
+      return;
+    }
+    const body = { text };
+    if (prefix !== null) body.prefix = prefix;
+    if (owner) body.owner = owner;
+    this.showCompactionsError("");
+    const button = this.q("#compaction-save");
+    if (button) button.disabled = true;
+    try {
+      await createSessionCompaction(this.current, body);
+      const form = this.q("#compaction-form");
+      form?.reset();
+      await this.loadCompactions(this.current);
+      this.context?.status?.("compaction checkpoint создан");
+    } catch (problem) {
+      this.showCompactionsError(compactionErrorMessage(problem, "Создание checkpoint"));
+    } finally {
+      if (button) button.disabled = false;
+    }
   }
 
   userInputStepElement(step) {

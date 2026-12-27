@@ -137,6 +137,22 @@ export async function listSessionInvocations(sessionId, status = null) {
   );
 }
 
+export async function listSessionCompactions(sessionId, owner = null) {
+  const params = new URLSearchParams();
+  if (owner) params.set("owner", owner);
+  const suffix = params.toString();
+  return request(
+    `/api/v1/sessions/${encodeURIComponent(sessionId)}/compactions${suffix ? `?${suffix}` : ""}`,
+  );
+}
+
+export async function createSessionCompaction(sessionId, compaction) {
+  return request(`/api/v1/sessions/${encodeURIComponent(sessionId)}/compactions`, {
+    method: "POST",
+    body: compaction,
+  });
+}
+
 export async function listAgentRoles() {
   return request("/api/v1/roles");
 }
