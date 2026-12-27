@@ -360,6 +360,10 @@ test("model settings client reads and updates safe payload", async () => {
         description_max_chars: 80,
         description_timeout: 2.5,
         description_configured: true,
+        dyn_summary_model: "summary/summary-1",
+        dyn_summary_max_chars: 800,
+        dyn_summary_timeout: 30,
+        dyn_summary_configured: true,
         saved: true,
         applied: false,
         restart_required: true,
@@ -382,6 +386,9 @@ test("model settings client reads and updates safe payload", async () => {
       description_model: "desc/desc-1",
       description_max_chars: 80,
       description_timeout: 2.5,
+      dyn_summary_model: "summary/summary-1",
+      dyn_summary_max_chars: 800,
+      dyn_summary_timeout: 30,
     });
     assert.equal(calls[0].url, "/api/v1/model-settings");
     assert.equal(calls[0].options.method, "GET");
@@ -394,6 +401,9 @@ test("model settings client reads and updates safe payload", async () => {
     assert.equal(body.description_model, "desc/desc-1");
     assert.equal(body.description_max_chars, 80);
     assert.equal(body.description_timeout, 2.5);
+    assert.equal(body.dyn_summary_model, "summary/summary-1");
+    assert.equal(body.dyn_summary_max_chars, 800);
+    assert.equal(body.dyn_summary_timeout, 30);
   } finally {
     globalThis.fetch = previousFetch;
   }

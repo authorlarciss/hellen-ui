@@ -4021,6 +4021,7 @@ export class SettingsPanel extends Panel {
     this.editingRoleId = null;
     this.modelSettings = null;
     this.capabilities = null;
+    this.dynSummarySupported = true;
   }
 
   async mount(root, context) {
@@ -4078,6 +4079,26 @@ export class SettingsPanel extends Panel {
             </div>
             <div id="model-description-state" class="meta"></div>
           </fieldset>
+          <fieldset class="model-description-settings model-dyn-summary-settings">
+            <legend>Динамические выжимки</legend>
+            <p class="hint left model-cost-warning">
+              Dyn summary model вызывает API выбранной модели для динамических выжимок
+              и расходует токены API. Пустое поле — генератор выжимок выключен.
+            </p>
+            <div class="field-grid">
+              <label class="field">Dyn summary model
+                <input id="model-dyn-summary-model" autocomplete="off"
+                  placeholder="provider/model; пусто — выключено">
+              </label>
+              <label class="field">Dyn summary max chars
+                <input id="model-dyn-summary-max-chars" type="number" min="1" step="1">
+              </label>
+              <label class="field">Dyn summary timeout
+                <input id="model-dyn-summary-timeout" type="number" step="any" min="0">
+              </label>
+            </div>
+            <div id="model-dyn-summary-state" class="meta"></div>
+          </fieldset>
           <div id="model-restart" class="notice" hidden>Настройки сохранены, требуется перезапуск runtime.</div>
           <div class="setup-actions">
             <button type="submit" id="model-save" class="primary">Сохранить модель</button>
@@ -4132,6 +4153,9 @@ export class SettingsPanel extends Panel {
     });
     this.root.querySelector("#model-description-model").addEventListener("input", () => {
       this.renderDescriptionState();
+    });
+    this.root.querySelector("#model-dyn-summary-model").addEventListener("input", () => {
+      this.renderDynSummaryState();
     });
     await this.loadRoles();
     await this.loadModelSettings();
@@ -4354,6 +4378,13 @@ export class SettingsPanel extends Panel {
 
   applyModelSettings(settings) {
     this.modelSettings = settings ?? {};
+    this.dynSummarySupported = Boolean(
+      settings &&
+        ("dyn_summary_model" in settings ||
+          "dyn_summary_max_chars" in settings ||
+          "dyn_summary_timeout" in settings ||
+          "dyn_summary_configured" in settings),
+    );
     const set = (id, value) => {
       const input = this.root.querySelector(`#${id}`);
       if (input) input.value = value ?? "";
@@ -4373,6 +4404,9 @@ export class SettingsPanel extends Panel {
     set("model-description-model", settings?.description_model ?? "");
     set("model-description-max-chars", settings?.description_max_chars ?? 120);
     set("model-description-timeout", settings?.description_timeout ?? 5);
+    set("model-dyn-summary-model", settings?.dyn_summary_model ?? "");
+    set("model-dyn-summary-max-chars", settings?.dyn_summary_max_chars ?? 800);
+    set("model-dyn-summary-timeout", settings?.dyn_summary_timeout ?? 30);
     set("model-tools", Array.isArray(settings?.tools)
       ? settings.tools.join(", ")
       : typeof settings?.tools === "boolean"
@@ -4386,6 +4420,7 @@ export class SettingsPanel extends Panel {
     const clear = this.root.querySelector("#model-api-key-clear");
     if (clear) clear.checked = false;
     this.renderDescriptionState();
+    this.renderDynSummaryState();
     const status = this.root.querySelector("#model-settings-status");
     if (status) {
       status.textContent = [
@@ -4396,6 +4431,8 @@ export class SettingsPanel extends Panel {
         `api_key_set: ${Boolean(settings?.api_key_set)}`,
         `description_configured: ${Boolean(settings?.description_configured)}`,
         `description_model: ${settings?.description_model ?? "—"}`,
+        `dyn_summary_configured: ${Boolean(settings?.dyn_summary_configured ?? settings?.dyn_summary_model)}`,
+        `dyn_summary_model: ${settings?.dyn_summary_model ?? "—"}`,
         `saved: ${Boolean(settings?.saved)}`,
         `applied: ${Boolean(settings?.applied)}`,
         `restart_required: ${Boolean(settings?.restart_required)}`,
@@ -4413,6 +4450,17 @@ export class SettingsPanel extends Panel {
     state.textContent = value
       ? `description_configured: true · ${value} (расходует токены API)`
       : "description_configured: false · пусто — описания выключены";
+    state.dataset.configured = String(Boolean(value));
+  }
+
+  renderDynSummaryState() {
+    const input = this.root?.querySelector("#model-dyn-summary-model");
+    const state = this.root?.querySelector("#model-dyn-summary-state");
+    if (!state) return;
+    const value = input?.value.trim() ?? "";
+    state.textContent = value
+      ? `dyn_summary_configured: true · ${value} (расходует токены API)`
+      : "dyn_summary_configured: false · пусто — выжимки выключены";
     state.dataset.configured = String(Boolean(value));
   }
 
@@ -4452,6 +4500,11 @@ export class SettingsPanel extends Panel {
       description_max_chars: integer("model-description-max-chars") ?? 120,
       description_timeout: positive("model-description-timeout") ?? 5,
     };
+    if (this.dynSummarySupported) {
+      body.dyn_summary_model = text("model-dyn-summary-model") || null;
+      body.dyn_summary_max_chars = integer("model-dyn-summary-max-chars") ?? 800;
+      body.dyn_summary_timeout = positive("model-dyn-summary-timeout") ?? 30;
+    }
     const url = text("model-url");
     if (url) body.url = url;
     const clear = Boolean(this.root.querySelector("#model-api-key-clear")?.checked);

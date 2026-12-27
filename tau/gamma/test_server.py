@@ -126,6 +126,10 @@ class FakeRuntime(BaseHTTPRequestHandler):
                     "description_max_chars": 80,
                     "description_timeout": 2.5,
                     "description_configured": True,
+                    "dyn_summary_model": "summary/summary-1",
+                    "dyn_summary_max_chars": 800,
+                    "dyn_summary_timeout": 30,
+                    "dyn_summary_configured": True,
                     "saved": True,
                     "applied": False,
                     "restart_required": True,
@@ -666,7 +670,14 @@ class FakeRuntime(BaseHTTPRequestHandler):
                     {"code": "bad_request", "message": "description_max_chars must be positive"},
                 )
                 return
+            if body.get("dyn_summary_max_chars") == 0:
+                self._json(
+                    400,
+                    {"code": "bad_request", "message": "dyn_summary_max_chars must be positive"},
+                )
+                return
             description_model = body.get("description_model")
+            dyn_summary_model = body.get("dyn_summary_model")
             self._json(
                 200,
                 {
@@ -678,6 +689,9 @@ class FakeRuntime(BaseHTTPRequestHandler):
                     "description_max_chars": body.get("description_max_chars", 120),
                     "description_timeout": body.get("description_timeout", 5.0),
                     "description_configured": bool(description_model),
+                    "dyn_summary_max_chars": body.get("dyn_summary_max_chars", 800),
+                    "dyn_summary_timeout": body.get("dyn_summary_timeout", 30.0),
+                    "dyn_summary_configured": bool(dyn_summary_model),
                     "saved": True,
                     "applied": False,
                     "restart_required": True,
@@ -1000,6 +1014,10 @@ def test_model_settings_proxy(ui: Any) -> None:
     assert payload["description_max_chars"] == 80
     assert payload["description_timeout"] == 2.5
     assert payload["description_configured"] is True
+    assert payload["dyn_summary_model"] == "summary/summary-1"
+    assert payload["dyn_summary_max_chars"] == 800
+    assert payload["dyn_summary_timeout"] == 30
+    assert payload["dyn_summary_configured"] is True
     assert "api_key" not in payload
     assert FakeRuntime.auth[-1] == "Bearer secret"
 
@@ -1012,6 +1030,9 @@ def test_model_settings_proxy(ui: Any) -> None:
                 "description_model": "desc/desc-2",
                 "description_max_chars": 64,
                 "description_timeout": 1.5,
+                "dyn_summary_model": "summary/summary-2",
+                "dyn_summary_max_chars": 640,
+                "dyn_summary_timeout": 20,
             }
         ).encode(),
         headers={"Content-Type": "application/json", "X-Hellen-Api": "1"},
@@ -1025,6 +1046,10 @@ def test_model_settings_proxy(ui: Any) -> None:
     assert updated["description_max_chars"] == 64
     assert updated["description_timeout"] == 1.5
     assert updated["description_configured"] is True
+    assert updated["dyn_summary_model"] == "summary/summary-2"
+    assert updated["dyn_summary_max_chars"] == 640
+    assert updated["dyn_summary_timeout"] == 20
+    assert updated["dyn_summary_configured"] is True
 
 
 def test_blob_upload_download_and_message_attachments(ui: Any) -> None:
