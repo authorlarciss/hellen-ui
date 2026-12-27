@@ -205,6 +205,8 @@ class FakeRuntime(BaseHTTPRequestHandler):
                             "created_at": "now",
                             "sender_participant_id": "user",
                             "target_participant_id": "alice",
+                            "status": "complete",
+                            "finish_reason": "stop",
                         },
                         {
                             "id": "t-2",
@@ -213,6 +215,9 @@ class FakeRuntime(BaseHTTPRequestHandler):
                             "created_at": "now",
                             "sender_participant_id": "agent",
                             "target_participant_id": "user",
+                            "status": "partial",
+                            "finish_reason": "max_output",
+                            "error_code": "limit",
                         },
                     ],
                 },
@@ -484,7 +489,8 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 b'data: {"type":"message.delta","text":"hello"}\n\n'
                 b"event: message.done\n"
                 b'data: {"type":"message.done","turn":{"id":"t-2","author":"agent",'
-                b'"text":"echo: hello"},"frame_id":"sha256:test"}\n\n'
+                b'"text":"echo: hello","status":"partial","finish_reason":"max_output",'
+                b'"error_code":"limit"},"frame_id":"sha256:test"}\n\n'
             )
             self._stream(payload)
             return
@@ -1160,6 +1166,9 @@ def test_inbox_proxy(ui: Any) -> None:
     turns = json.loads(body)["turns"]
     assert turns[0]["sender_participant_id"] == "user"
     assert turns[0]["target_participant_id"] == "alice"
+    assert turns[1]["status"] == "partial"
+    assert turns[1]["finish_reason"] == "max_output"
+    assert turns[1]["error_code"] == "limit"
 
     status, _, body = get(port, "/api/v1/sessions/s-1/inbox?status=queued")
     assert status == 200

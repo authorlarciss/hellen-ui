@@ -395,7 +395,13 @@ function parseSseBlock(block) {
 
 export function mapStreamEvent(eventName, payload) {
   if (eventName === "message.start") {
-    return { type: "user", turn: payload.turn };
+    return {
+      type: "user",
+      turn: payload.turn,
+      status: payload.status ?? payload.turn?.status,
+      finish_reason: payload.finish_reason ?? payload.turn?.finish_reason,
+      error_code: payload.error_code ?? payload.turn?.error_code,
+    };
   }
   if (eventName === "message.delta") {
     return { type: "delta", text: payload.text ?? "" };
@@ -407,6 +413,9 @@ export function mapStreamEvent(eventName, payload) {
       frame_id: payload.frame_id,
       usage: payload.usage,
       stop_reason: payload.stop_reason,
+      status: payload.status ?? payload.turn?.status,
+      finish_reason: payload.finish_reason ?? payload.turn?.finish_reason,
+      error_code: payload.error_code ?? payload.turn?.error_code,
     };
   }
   if (eventName === "message.error") {

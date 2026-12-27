@@ -348,6 +348,27 @@ export function resolveToolErrorCode({ step = null, call = null, result = null, 
   );
 }
 
+export function normalizeTurnStatus(value) {
+  const status = String(value ?? "").trim().toLowerCase();
+  if (
+    status === "complete" ||
+    status === "partial" ||
+    status === "interrupted" ||
+    status === "failed"
+  ) {
+    return status;
+  }
+  return "complete";
+}
+
+export function resolveTurnLifecycle(source = {}) {
+  const turn = source?.turn ?? source ?? {};
+  const status = normalizeTurnStatus(turn.status ?? source?.status);
+  const finishReason = firstText(turn.finish_reason, source?.finish_reason) || null;
+  const errorCode = firstText(turn.error_code, source?.error_code) || null;
+  return { status, finishReason, errorCode };
+}
+
 export function normalizeParticipants(input) {
   const raw = Array.isArray(input)
     ? input
@@ -2048,6 +2069,9 @@ export class AgentPanel extends Panel {
     const row = document.createElement("article");
     row.className = `message ${author}`;
     row.dataset.turnId = turn.id;
+    const lifecycle = resolveTurnLifecycle(turn);
+    row.dataset.turnStatus = lifecycle.status;
+    row.classList.add(`turn-status-${lifecycle.status}`);
     if (this.summarizing && this.selected.has(turn.id)) row.classList.add("selected");
 
     const head = document.createElement("div");
@@ -2111,6 +2135,8 @@ export class AgentPanel extends Panel {
       });
       head.append(invEl);
     }
+    const lifecycleEls = this.turnLifecycleElements(lifecycle);
+    if (lifecycleEls.childNodes.length > 0) head.append(lifecycleEls);
     const timeEl = document.createElement("span");
     timeEl.className = "turn-time";
     timeEl.textContent = turn.created_at ?? "";
@@ -2121,7 +2147,13 @@ export class AgentPanel extends Panel {
     body.className = "message-body";
     const text = document.createElement("div");
     text.className = "message-text";
-    text.textContent = turn.text ?? "";
+    const rawText = typeof turn.text === "string" ? turn.text : "";
+    if (!rawText && lifecycle.status !== "complete") {
+      text.classList.add("empty");
+      text.textContent = "—";
+    } else {
+      text.textContent = rawText;
+    }
     body.append(text);
     row.append(body);
 
@@ -2959,6 +2991,31 @@ export class AgentPanel extends Panel {
     }
   }
 
+  turnLifecycleElements(lifecycle) {
+    const fragment = document.createDocumentFragment();
+    if (!lifecycle) return fragment;
+    if (lifecycle.status && lifecycle.status !== "complete") {
+      const badgeNode = document.createElement("span");
+      badgeNode.className = `turn-status status-${lifecycle.status}`;
+      badgeNode.textContent = lifecycle.status;
+      badgeNode.title = `turn status: ${lifecycle.status}`;
+      fragment.append(badgeNode);
+    }
+    if (lifecycle.finishReason) {
+      const finish = document.createElement("span");
+      finish.className = "turn-finish meta";
+      finish.textContent = `finish_reason: ${lifecycle.finishReason}`;
+      fragment.append(finish);
+    }
+    if (lifecycle.errorCode) {
+      const error = document.createElement("span");
+      error.className = "turn-error-code meta";
+      error.textContent = `error_code: ${lifecycle.errorCode}`;
+      fragment.append(error);
+    }
+    return fragment;
+  }
+
   userInputStepElement(step) {
     const payload = step?.user_input ?? step?.step ?? step ?? {};
     const rawStatus = payload.status ?? "delivered";
@@ -3474,6 +3531,7 @@ export class AgentPanel extends Panel {
     this.showError("");
     const messages = this.threadEl();
     let agentRow = null;
+    let agentHead = null;
     let agentText = null;
     let typingRow = null;
     const toolRows = new Map();
@@ -3519,6 +3577,7 @@ export class AgentPanel extends Panel {
       head.append(authorEl, timeEl);
       const body = document.createElement("div");
       body.className = "message-body";
+      agentHead = head;
       agentText = document.createElement("div");
       agentText.className = "message-text";
       body.append(agentText);
@@ -3588,7 +3647,16 @@ export class AgentPanel extends Panel {
         text,
         (event) => {
           if (event.type === "user") {
-            if (event.turn) messages.append(this.message(event.turn));
+            if (event.turn) {
+              messages.append(
+                this.message({
+                  ...event.turn,
+                  status: event.turn.status ?? event.status,
+                  finish_reason: event.turn.finish_reason ?? event.finish_reason,
+                  error_code: event.turn.error_code ?? event.error_code,
+                }),
+              );
+            }
             ensureTyping();
           } else if (event.type === "user_input") {
             const step = event.user_input ?? event.step ?? event;
@@ -3664,6 +3732,22 @@ export class AgentPanel extends Panel {
               agentText.textContent = event.turn.text;
             }
             if (agentRow !== null) {
+              const lifecycle = resolveTurnLifecycle({
+                turn: event.turn,
+                status: event.status,
+                finish_reason: event.finish_reason,
+                error_code: event.error_code,
+              });
+              agentRow.dataset.turnStatus = lifecycle.status;
+              agentRow.classList.add(`turn-status-${lifecycle.status}`);
+              if (agentHead) {
+                const lifecycleEls = this.turnLifecycleElements(lifecycle);
+                if (lifecycleEls.childNodes.length > 0) agentHead.append(lifecycleEls);
+              }
+              if (!agentText.textContent && lifecycle.status !== "complete") {
+                agentText.classList.add("empty");
+                agentText.textContent = "—";
+              }
               if (event.frame_id) {
                 const details = document.createElement("details");
                 details.className = "turn-meta";

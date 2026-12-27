@@ -57,10 +57,12 @@ import {
   normalizeInvocations,
   normalizeParticipants,
   normalizeShellJobs,
+  normalizeTurnStatus,
   parseCompactionPrefix,
   participantDisplayName,
   resolveToolErrorCode,
   resolveToolPresentation,
+  resolveTurnLifecycle,
   resolveToolStatus,
   sessionLabel,
   shellJobErrorMessage,
@@ -1101,4 +1103,59 @@ test("shell jobs API client lists, reads output and kills", async () => {
   } finally {
     globalThis.fetch = previousFetch;
   }
+});
+
+
+test("turn lifecycle resolves status/finish_reason/error_code with complete default", () => {
+  assert.deepEqual(resolveTurnLifecycle({}), {
+    status: "complete",
+    finishReason: null,
+    errorCode: null,
+  });
+  assert.deepEqual(
+    resolveTurnLifecycle({
+      status: "partial",
+      finish_reason: "max_output",
+      error_code: "token_limit",
+    }),
+    { status: "partial", finishReason: "max_output", errorCode: "token_limit" },
+  );
+  assert.deepEqual(
+    resolveTurnLifecycle({
+      turn: { status: "failed", finish_reason: "error", error_code: "boom" },
+    }),
+    { status: "failed", finishReason: "error", errorCode: "boom" },
+  );
+  assert.deepEqual(
+    resolveTurnLifecycle({
+      turn: { status: "interrupted" },
+      status: "complete",
+      finish_reason: "interrupted",
+    }),
+    { status: "interrupted", finishReason: "interrupted", errorCode: null },
+  );
+  assert.equal(normalizeTurnStatus("bogus"), "complete");
+  assert.equal(normalizeTurnStatus(undefined), "complete");
+});
+
+test("mapStreamEvent preserves turn lifecycle on message.start/done", () => {
+  const start = mapStreamEvent("message.start", {
+    type: "message.start",
+    turn: { id: "t1", status: "complete", finish_reason: "stop" },
+  });
+  assert.equal(start.type, "user");
+  assert.equal(start.status, "complete");
+  assert.equal(start.finish_reason, "stop");
+
+  const done = mapStreamEvent("message.done", {
+    type: "message.done",
+    turn: { id: "t2", status: "partial" },
+    frame_id: "f",
+    finish_reason: "max_output",
+    error_code: "limit",
+  });
+  assert.equal(done.type, "done");
+  assert.equal(done.status, "partial");
+  assert.equal(done.finish_reason, "max_output");
+  assert.equal(done.error_code, "limit");
 });

@@ -1580,3 +1580,25 @@ body:not(.agent-mode) .composer-wrap { display: none; }
   font-size: 10px;
   color: #cbd6e4;
 }
+
+/* ── Turn lifecycle (ADR-0011) ──────────────────────────────────────── */
+.message-head { flex-wrap: wrap; }
+.turn-status {
+  border: 1px solid var(--line);
+  border-radius: var(--pill);
+  padding: 1px 7px;
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  background: var(--panel);
+}
+.turn-status.status-partial { color: var(--warn); border-color: var(--warn-line); background: #1b170e; }
+.turn-status.status-interrupted { color: var(--warn); border-color: var(--warn-line); }
+.turn-status.status-failed { color: var(--bad); border-color: var(--bad-line); background: var(--bad-soft); }
+.turn-finish { color: var(--muted); font-size: 10px; }
+.turn-error-code { color: var(--bad); font-size: 10px; overflow-wrap: anywhere; }
+.message.turn-status-partial { border-left-color: var(--warn); }
+.message.turn-status-interrupted { border-left-color: var(--warn); }
+.message.turn-status-failed { border-left-color: var(--bad); }
+.message-text.empty { color: var(--muted); font-style: italic; }

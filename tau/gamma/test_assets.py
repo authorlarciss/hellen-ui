@@ -418,6 +418,16 @@ def test_line_and_range_summary_controls() -> None:
     assert "normalizeShellJobs" in panels
     assert "shellJobErrorMessage" in panels
     assert "shell-job-output" in read("style.css")
+    assert "normalizeTurnStatus" in panels
+    assert "resolveTurnLifecycle" in panels
+    assert "turnLifecycleElements" in panels
+    assert "turn-status" in panels
+    assert "turn-finish" in panels
+    assert "turn-error-code" in panels
+    assert "turn-status-partial" in read("style.css")
+    assert "turn-status-failed" in read("style.css")
+    assert "finish_reason" in panels
+    assert "error_code" in panels
     assert "agent-approval" in panels
     assert "showApproval" in panels
     assert "resolveToolPresentation" in panels
