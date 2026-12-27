@@ -235,6 +235,42 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 },
             )
             return
+        if path == "/api/v1/sessions/s-1/shell-jobs":
+            job = {
+                "id": "job-1",
+                "job_id": "job-1",
+                "session_id": "s-1",
+                "owner": "shared",
+                "status": "completed",
+                "command": "echo hi",
+                "cwd": "/work",
+                "exit_code": 0,
+                "timed_out": False,
+                "truncated": False,
+                "error": None,
+                "error_code": None,
+                "created_at": "2026-12-26T00:00:00+00:00",
+                "started_at": "2026-12-26T00:00:00+00:00",
+                "finished_at": "2026-12-26T00:00:01+00:00",
+            }
+            self._json(200, {"session_id": "s-1", "owner": "shared", "jobs": [job], "count": 1})
+            return
+        if path == "/api/v1/sessions/s-1/shell-jobs/job-1/output":
+            self._json(
+                200,
+                {
+                    "id": "job-1",
+                    "job_id": "job-1",
+                    "status": "completed",
+                    "exit_code": 0,
+                    "stdout": "job-output\n",
+                    "stderr": "job-err\n",
+                    "offset": 0,
+                    "limit": 4,
+                    "truncated": True,
+                },
+            )
+            return
         if path == "/api/v1/sessions/s-1/compactions":
             item = {
                 "id": "cmp-1",
@@ -454,6 +490,15 @@ class FakeRuntime(BaseHTTPRequestHandler):
             return
         if path == "/api/v1/entities":
             self._json(405, {"code": "readonly", "message": "archive readonly"})
+            return
+        if path == "/api/v1/sessions/s-1/shell-jobs/job-1/kill":
+            self._json(200, {"id": "job-1", "job_id": "job-1", "status": "killed"})
+            return
+        if path == "/api/v1/sessions/s-1/shell-jobs/job-2/kill":
+            self._json(
+                409,
+                {"code": "shell_job_not_running", "message": "job is not running"},
+            )
             return
         if path == "/api/v1/sessions/s-1/compactions":
             if not str(body.get("text", "")).strip():
@@ -1159,6 +1204,39 @@ def test_compactions_proxy(ui: Any) -> None:
     status, _, body = post(port, "/api/v1/sessions/s-1/compactions", {"text": " "})
     assert status == 400
     assert json.loads(body)["code"] == "bad_request"
+
+
+def test_shell_jobs_proxy(ui: Any) -> None:
+    server, _ = ui
+    port = server.server_address[1]
+
+    status, _, body = get(port, "/api/v1/sessions/s-1/shell-jobs?status=completed&owner=shared")
+    assert status == 200
+    jobs = json.loads(body)["jobs"]
+    assert jobs[0]["id"] == "job-1"
+    assert jobs[0]["status"] == "completed"
+    assert jobs[0]["command"] == "echo hi"
+    assert jobs[0]["cwd"] == "/work"
+    assert jobs[0]["exit_code"] == 0
+    assert jobs[0]["truncated"] is False
+
+    status, _, body = get(
+        port,
+        "/api/v1/sessions/s-1/shell-jobs/job-1/output?offset=0&limit=4",
+    )
+    assert status == 200
+    output = json.loads(body)
+    assert output["stdout"] == "job-output\n"
+    assert output["stderr"] == "job-err\n"
+    assert output["truncated"] is True
+
+    status, _, body = post(port, "/api/v1/sessions/s-1/shell-jobs/job-1/kill", {})
+    assert status == 200
+    assert json.loads(body)["status"] == "killed"
+
+    status, _, body = post(port, "/api/v1/sessions/s-1/shell-jobs/job-2/kill", {})
+    assert status == 409
+    assert json.loads(body)["code"] == "shell_job_not_running"
 
 
 def test_readonly_and_unknown(ui: Any) -> None:

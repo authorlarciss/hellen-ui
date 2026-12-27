@@ -153,6 +153,40 @@ export async function createSessionCompaction(sessionId, compaction) {
   });
 }
 
+export async function listSessionShellJobs(sessionId, { status = null, owner = null } = {}) {
+  const params = new URLSearchParams();
+  if (status) params.set("status", status);
+  if (owner) params.set("owner", owner);
+  const suffix = params.toString();
+  return request(
+    `/api/v1/sessions/${encodeURIComponent(sessionId)}/shell-jobs${suffix ? `?${suffix}` : ""}`,
+  );
+}
+
+export async function getSessionShellJobOutput(
+  sessionId,
+  jobId,
+  { offset = 0, limit = null, owner = null } = {},
+) {
+  const params = new URLSearchParams();
+  params.set("offset", String(offset));
+  if (limit !== null && limit !== "") params.set("limit", String(limit));
+  if (owner) params.set("owner", owner);
+  return request(
+    `/api/v1/sessions/${encodeURIComponent(sessionId)}/shell-jobs/${encodeURIComponent(jobId)}/output?${params.toString()}`,
+  );
+}
+
+export async function killSessionShellJob(sessionId, jobId, { owner = null } = {}) {
+  const params = new URLSearchParams();
+  if (owner) params.set("owner", owner);
+  const suffix = params.toString();
+  return request(
+    `/api/v1/sessions/${encodeURIComponent(sessionId)}/shell-jobs/${encodeURIComponent(jobId)}/kill${suffix ? `?${suffix}` : ""}`,
+    { method: "POST", body: {} },
+  );
+}
+
 export async function listAgentRoles() {
   return request("/api/v1/roles");
 }

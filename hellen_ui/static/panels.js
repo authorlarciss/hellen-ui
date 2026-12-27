@@ -18,6 +18,8 @@ import {
   getAgentTurns,
   getEntity,
   getModelSettings,
+  getSessionShellJobOutput,
+  killSessionShellJob,
   listAgentApprovals,
   listAgentRangeSummaries,
   listAgentRoles,
@@ -28,6 +30,7 @@ import {
   listSessionInbox,
   listSessionInvocations,
   listSessionParticipants,
+  listSessionShellJobs,
   queueSessionInbox,
   setAgentLineTip,
   streamAgentMessage,
@@ -494,6 +497,44 @@ export function compactionErrorMessage(problem, action = "Compaction") {
   return `${action}: ${problem?.message ?? problem}`;
 }
 
+export function normalizeShellJobs(input) {
+  const raw = Array.isArray(input) ? input : input?.jobs ?? input?.items ?? [];
+  const map = new Map();
+  for (const item of Array.isArray(raw) ? raw : []) {
+    if (!item || typeof item !== "object") continue;
+    const id = item.id ?? item.job_id;
+    if (!id) continue;
+    map.set(String(id), { ...(map.get(String(id)) ?? {}), ...item, id: String(id), job_id: String(item.job_id ?? id) });
+  }
+  return [...map.values()];
+}
+
+export function shellJobStatusLabel(status) {
+  const value = String(status ?? "").trim().toLowerCase();
+  if (
+    value === "running" ||
+    value === "completed" ||
+    value === "failed" ||
+    value === "killed"
+  ) {
+    return value;
+  }
+  return value || "unknown";
+}
+
+export function shellJobErrorMessage(problem, action = "Shell job") {
+  const status = problem?.status;
+  const code = problem?.code;
+  if (status === 403 || code === "forbidden") return `${action}: нет прав (403)`;
+  if (status === 404 || code === "not_found" || code === "session_not_found") {
+    return `${action}: не найдено (404)`;
+  }
+  if (status === 409 || code === "shell_job_not_running") return `${action}: job не running (409)`;
+  if (status === 400 || code === "bad_request") return `${action}: ошибка валидации (400)`;
+  if (status === 503 || code === "shell_jobs_unavailable") return `${action}: недоступно (503)`;
+  return `${action}: ${problem?.message ?? problem}`;
+}
+
 export function capabilityLabel(item) {
   if (item == null) return "";
   if (typeof item === "string") return item;
@@ -940,6 +981,11 @@ export class AgentPanel extends Panel {
     this.compactions = [];
     this.compactionsSeq = 0;
     this.compactionsAvailable = true;
+    this.shellJobs = [];
+    this.shellJobsSeq = 0;
+    this.shellJobsAvailable = true;
+    this.selectedShellJobId = null;
+    this.shellJobOutput = null;
     this.approvalsLoadSeq = 0;
     this.approvalDetailSeq = 0;
     this.approvalLimit = 20;
@@ -1077,6 +1123,56 @@ export class AgentPanel extends Panel {
             </form>
           </details>
         </section>
+        <section class="params-section chat-only" id="session-shell-jobs-section">
+          <div class="params-head">
+            <h3>Shell jobs</h3>
+            <span id="shell-jobs-count" class="pill">0</span>
+            <button type="button" id="shell-jobs-refresh" class="icon-btn" title="Обновить shell jobs">⟳</button>
+          </div>
+          <div class="filters shell-job-filters">
+            <label>Owner
+              <select id="shell-jobs-owner">
+                <option value="shared">shared</option>
+              </select>
+            </label>
+            <label>Status
+              <select id="shell-jobs-status">
+                <option value="">все</option>
+                <option value="running">running</option>
+                <option value="completed">completed</option>
+                <option value="failed">failed</option>
+                <option value="killed">killed</option>
+              </select>
+            </label>
+          </div>
+          <div id="shell-jobs-error" class="error" hidden></div>
+          <div id="session-shell-jobs" class="shell-job-list"></div>
+          <div id="shell-job-output" class="shell-job-output" hidden>
+            <div id="shell-job-output-title" class="shell-job-output-title"></div>
+            <div id="shell-job-output-meta" class="meta"></div>
+            <div class="shell-job-output-grid">
+              <div>
+                <div class="meta">stdout</div>
+                <pre id="shell-job-stdout" class="shell-job-pre"></pre>
+              </div>
+              <div>
+                <div class="meta">stderr</div>
+                <pre id="shell-job-stderr" class="shell-job-pre"></pre>
+              </div>
+            </div>
+            <div class="field-grid">
+              <label class="field">Offset
+                <input id="shell-job-offset" type="number" min="0" step="1" value="0">
+              </label>
+              <label class="field">Limit
+                <input id="shell-job-limit" type="number" min="1" step="1" value="4000">
+              </label>
+            </div>
+            <div class="setup-actions">
+              <button type="button" id="shell-job-output-refresh" class="ghost small">Загрузить output</button>
+            </div>
+          </div>
+        </section>
         <section class="params-section chat-only" id="session-profile-section">
           <div class="params-head">
             <h3>Профиль сессии</h3>
@@ -1203,6 +1299,18 @@ export class AgentPanel extends Panel {
     this.q("#compactions-refresh").addEventListener("click", () => {
       void this.loadCompactions();
     });
+    this.q("#shell-jobs-refresh").addEventListener("click", () => {
+      void this.loadShellJobs();
+    });
+    this.q("#shell-jobs-owner").addEventListener("change", () => {
+      void this.loadShellJobs();
+    });
+    this.q("#shell-jobs-status").addEventListener("change", () => {
+      void this.loadShellJobs();
+    });
+    this.q("#shell-job-output-refresh").addEventListener("click", () => {
+      if (this.selectedShellJobId) void this.loadShellJobOutput(this.selectedShellJobId);
+    });
     this.q("#compaction-form").addEventListener("submit", (event) => {
       event.preventDefault();
       void this.createCompaction();
@@ -1241,6 +1349,7 @@ export class AgentPanel extends Panel {
       await this.loadParticipants(this.current);
       await this.loadInvocations(this.current);
       await this.loadCompactions(this.current);
+      await this.loadShellJobs(this.current);
     }
   }
 
@@ -1490,6 +1599,7 @@ export class AgentPanel extends Panel {
     await this.loadParticipants(this.current);
     await this.loadInvocations(this.current);
     await this.loadCompactions(this.current);
+    await this.loadShellJobs(this.current);
   }
 
   async loadSessionDetail(id) {
@@ -1548,6 +1658,12 @@ export class AgentPanel extends Panel {
     this.compactions = [];
     this.compactionsAvailable = true;
     this.renderCompactions();
+    this.shellJobsSeq += 1;
+    this.shellJobs = [];
+    this.shellJobsAvailable = true;
+    this.selectedShellJobId = null;
+    this.shellJobOutput = null;
+    this.renderShellJobs();
     this.selected.clear();
     this.summarizing = false;
     this.syncRangeButton();
@@ -1571,6 +1687,7 @@ export class AgentPanel extends Panel {
     void this.loadParticipants(id);
     void this.loadInvocations(id);
     void this.loadCompactions(id);
+    void this.loadShellJobs(id);
     this.flushQueuedSession();
   }
 
@@ -2280,6 +2397,23 @@ export class AgentPanel extends Panel {
       const names = this.participants.map((item) => item.display_name || item.participant_id);
       if (tab) tab.title = `${label.textContent} · ${names.join(", ")}`;
     }
+    this.renderShellJobOwnerOptions();
+  }
+
+  renderShellJobOwnerOptions() {
+    const select = this.q("#shell-jobs-owner");
+    if (!select) return;
+    const previous = select.value || "shared";
+    const options = ["shared", ...this.participants.map((item) => `participant:${item.participant_id}`)];
+    select.replaceChildren();
+    for (const value of options) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = value;
+      select.append(option);
+    }
+    select.value = options.includes(previous) ? previous : "shared";
+    select.disabled = !this.shellJobsAvailable;
   }
 
   renderMentionOptions() {
@@ -2619,6 +2753,209 @@ export class AgentPanel extends Panel {
       this.showCompactionsError(compactionErrorMessage(problem, "Создание checkpoint"));
     } finally {
       if (button) button.disabled = false;
+    }
+  }
+
+  shellJobsOwner() {
+    return this.q("#shell-jobs-owner")?.value || "shared";
+  }
+
+  shellJobsStatus() {
+    return this.q("#shell-jobs-status")?.value || "";
+  }
+
+  showShellJobsError(message) {
+    const error = this.q("#shell-jobs-error");
+    if (!error) return;
+    error.hidden = message === "";
+    error.textContent = message;
+  }
+
+  async loadShellJobs(sessionId = this.current) {
+    if (!sessionId) {
+      this.shellJobs = [];
+      this.renderShellJobs();
+      return;
+    }
+    const seq = ++this.shellJobsSeq;
+    this.showShellJobsError("");
+    try {
+      const payload = await listSessionShellJobs(sessionId, {
+        status: this.shellJobsStatus() || null,
+        owner: this.shellJobsOwner(),
+      });
+      if (seq !== this.shellJobsSeq || this.current !== sessionId) return;
+      this.shellJobs = normalizeShellJobs(payload);
+      this.shellJobsAvailable = true;
+    } catch (problem) {
+      if (seq !== this.shellJobsSeq || this.current !== sessionId) return;
+      this.shellJobs = [];
+      if (problem?.status === 404 || problem?.status === 503) {
+        this.shellJobsAvailable = false;
+        this.showShellJobsError("");
+      } else {
+        this.showShellJobsError(shellJobErrorMessage(problem, "Список shell jobs"));
+      }
+    }
+    this.renderShellJobs();
+  }
+
+  renderShellJobs() {
+    const box = this.q("#session-shell-jobs");
+    if (!box) return;
+    const count = this.q("#shell-jobs-count");
+    if (count) count.textContent = String(this.shellJobs.length);
+    const ownerSelect = this.q("#shell-jobs-owner");
+    if (ownerSelect) ownerSelect.disabled = !this.shellJobsAvailable;
+    const statusSelect = this.q("#shell-jobs-status");
+    if (statusSelect) statusSelect.disabled = !this.shellJobsAvailable;
+    box.replaceChildren();
+    if (!this.shellJobsAvailable) {
+      const note = document.createElement("p");
+      note.className = "muted";
+      note.textContent = "Shell jobs недоступны в этом runtime.";
+      box.append(note);
+      this.renderShellJobOutput();
+      return;
+    }
+    if (this.shellJobs.length === 0) {
+      const note = document.createElement("p");
+      note.className = "muted";
+      note.textContent = "Shell jobs нет.";
+      box.append(note);
+      this.renderShellJobOutput();
+      return;
+    }
+    for (const job of this.shellJobs) {
+      const id = job.id ?? job.job_id;
+      if (!id) continue;
+      const status = shellJobStatusLabel(job.status);
+      const row = document.createElement("article");
+      row.className = `shell-job-item status-${status}`;
+      row.dataset.jobId = id;
+      const head = document.createElement("div");
+      head.className = "shell-job-head";
+      const title = document.createElement("strong");
+      title.textContent = id;
+      const badgeNode = document.createElement("span");
+      badgeNode.className = `shell-job-status status-${status}`;
+      badgeNode.textContent = status;
+      head.append(title, badgeNode);
+      row.append(head);
+      const add = (label, value, className = "") => {
+        const line = document.createElement("div");
+        line.className = `shell-job-line meta ${className}`.trim();
+        line.textContent = `${label}: ${value ?? "—"}`;
+        row.append(line);
+      };
+      add("command", job.command || "—", "shell-job-command");
+      add("cwd", job.cwd || "—");
+      add("owner", job.owner || this.shellJobsOwner());
+      add("exit_code", job.exit_code ?? "—");
+      add("created_at", job.created_at ? timeLabel(job.created_at) || job.created_at : "—");
+      add("started_at", job.started_at ? timeLabel(job.started_at) || job.started_at : "—");
+      add("finished_at", job.finished_at ? timeLabel(job.finished_at) || job.finished_at : "—");
+      add("truncated", job.truncated ? "yes" : "no");
+      if (job.error || job.error_code) {
+        add("error", [job.error_code, job.error].filter(Boolean).join(": "), "shell-job-error");
+      }
+      const actions = document.createElement("div");
+      actions.className = "shell-job-actions";
+      const outputBtn = document.createElement("button");
+      outputBtn.type = "button";
+      outputBtn.className = "ghost small shell-job-output-btn";
+      outputBtn.textContent = "output";
+      outputBtn.addEventListener("click", () => {
+        void this.loadShellJobOutput(id);
+      });
+      actions.append(outputBtn);
+      if (status === "running") {
+        const killBtn = document.createElement("button");
+        killBtn.type = "button";
+        killBtn.className = "ghost small shell-job-kill";
+        killBtn.textContent = "kill";
+        killBtn.addEventListener("click", () => {
+          void this.killShellJob(id);
+        });
+        actions.append(killBtn);
+      }
+      row.append(actions);
+      box.append(row);
+    }
+    this.renderShellJobOutput();
+  }
+
+  async loadShellJobOutput(jobId) {
+    if (!this.current || !jobId) return;
+    const offsetRaw = this.q("#shell-job-offset")?.value ?? "0";
+    const limitRaw = this.q("#shell-job-limit")?.value ?? "";
+    const offset = offsetRaw === "" ? 0 : Number(offsetRaw);
+    const limit = limitRaw === "" ? null : Number(limitRaw);
+    if (!Number.isInteger(offset) || offset < 0) {
+      this.showShellJobsError("Shell job output: offset должен быть неотрицательным целым");
+      return;
+    }
+    if (limit !== null && (!Number.isInteger(limit) || limit < 1)) {
+      this.showShellJobsError("Shell job output: limit должен быть положительным целым");
+      return;
+    }
+    this.showShellJobsError("");
+    const sessionId = this.current;
+    this.selectedShellJobId = jobId;
+    this.shellJobOutput = null;
+    this.renderShellJobOutput();
+    try {
+      const payload = await getSessionShellJobOutput(sessionId, jobId, {
+        offset,
+        limit,
+        owner: this.shellJobsOwner(),
+      });
+      if (this.selectedShellJobId !== jobId || this.current !== sessionId) return;
+      this.shellJobOutput = payload;
+      this.renderShellJobOutput();
+    } catch (problem) {
+      this.showShellJobsError(shellJobErrorMessage(problem, "Output job"));
+    }
+  }
+
+  renderShellJobOutput() {
+    const box = this.q("#shell-job-output");
+    if (!box) return;
+    const payload = this.shellJobOutput;
+    if (!payload) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    const id = payload.id ?? payload.job_id ?? this.selectedShellJobId ?? "";
+    const title = this.q("#shell-job-output-title");
+    if (title) title.textContent = `output · ${id}`;
+    const meta = this.q("#shell-job-output-meta");
+    if (meta) {
+      meta.textContent = [
+        `status: ${shellJobStatusLabel(payload.status)}`,
+        `offset: ${payload.offset ?? 0}`,
+        `limit: ${payload.limit ?? "—"}`,
+        `truncated: ${payload.truncated ? "true" : "false"}`,
+        `exit_code: ${payload.exit_code ?? "—"}`,
+      ].join(" · ");
+    }
+    const stdout = this.q("#shell-job-stdout");
+    if (stdout) stdout.textContent = payload.stdout ?? "";
+    const stderr = this.q("#shell-job-stderr");
+    if (stderr) stderr.textContent = payload.stderr ?? "";
+  }
+
+  async killShellJob(jobId) {
+    if (!this.current || !jobId) return;
+    this.showShellJobsError("");
+    try {
+      await killSessionShellJob(this.current, jobId, { owner: this.shellJobsOwner() });
+      await this.loadShellJobs(this.current);
+      if (this.selectedShellJobId === jobId) await this.loadShellJobOutput(jobId);
+    } catch (problem) {
+      this.showShellJobsError(shellJobErrorMessage(problem, "Kill job"));
+      await this.loadShellJobs(this.current);
     }
   }
 

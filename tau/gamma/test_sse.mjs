@@ -14,12 +14,15 @@ import {
   denyAgentApproval,
   getAgentApproval,
   getModelSettings,
+  getSessionShellJobOutput,
+  killSessionShellJob,
   listAgentApprovals,
   listAgents,
   listSessionCompactions,
   listSessionInbox,
   listSessionInvocations,
   listSessionParticipants,
+  listSessionShellJobs,
   mapStreamEvent,
   queueSessionInbox,
   normalizeRuntimeEvent,
@@ -53,12 +56,15 @@ import {
   normalizeDescriptionSource,
   normalizeInvocations,
   normalizeParticipants,
+  normalizeShellJobs,
   parseCompactionPrefix,
   participantDisplayName,
   resolveToolErrorCode,
   resolveToolPresentation,
   resolveToolStatus,
   sessionLabel,
+  shellJobErrorMessage,
+  shellJobStatusLabel,
   userInputStatusLabel,
   sessionMeta,
   timeLabel,
@@ -1007,6 +1013,91 @@ test("compactions API client lists and creates checkpoints", async () => {
     assert.equal(body.text, "summary");
     assert.equal(body.prefix, 2);
     assert.equal(body.owner, "participant:alice");
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+
+test("shell job helpers normalize jobs and errors", () => {
+  const jobs = normalizeShellJobs({
+    jobs: [
+      {
+        id: "job-1",
+        job_id: "job-1",
+        status: "completed",
+        command: "echo hi",
+        cwd: "/work",
+        exit_code: 0,
+        truncated: false,
+      },
+      { id: "job-1", status: "killed" },
+      { job_id: "job-2", status: "running", command: "sleep 10", cwd: "/tmp" },
+    ],
+  });
+  assert.equal(jobs.length, 2);
+  assert.equal(jobs[0].status, "killed");
+  assert.equal(jobs[0].command, "echo hi");
+  assert.equal(shellJobStatusLabel("running"), "running");
+  assert.equal(shellJobStatusLabel(undefined), "unknown");
+  assert.match(shellJobErrorMessage({ status: 409 }, "Kill"), /409/);
+  assert.match(shellJobErrorMessage({ status: 404 }, "Output"), /404/);
+  assert.match(shellJobErrorMessage({ status: 503 }, "List"), /503/);
+});
+
+test("shell jobs API client lists, reads output and kills", async () => {
+  const previousFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, options });
+    if (url.includes("/output")) {
+      return new Response(
+        JSON.stringify({
+          id: "job-1",
+          status: "completed",
+          exit_code: 0,
+          stdout: "out",
+          stderr: "err",
+          offset: 0,
+          limit: 4,
+          truncated: true,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    if (url.includes("/kill")) {
+      return new Response(JSON.stringify({ id: "job-1", status: "killed" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return new Response(
+      JSON.stringify({ jobs: [{ id: "job-1", status: "running" }] }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  };
+  try {
+    const listed = await listSessionShellJobs("s1", {
+      status: "running",
+      owner: "participant:alice",
+    });
+    assert.equal(listed.jobs[0].id, "job-1");
+    await getSessionShellJobOutput("s1", "job-1", {
+      offset: 0,
+      limit: 4,
+      owner: "participant:alice",
+    });
+    await killSessionShellJob("s1", "job-1", { owner: "shared" });
+    assert.equal(
+      calls[0].url,
+      "/api/v1/sessions/s1/shell-jobs?status=running&owner=participant%3Aalice",
+    );
+    assert.equal(
+      calls[1].url,
+      "/api/v1/sessions/s1/shell-jobs/job-1/output?offset=0&limit=4&owner=participant%3Aalice",
+    );
+    assert.equal(calls[2].url, "/api/v1/sessions/s1/shell-jobs/job-1/kill?owner=shared");
+    assert.equal(calls[2].options.method, "POST");
   } finally {
     globalThis.fetch = previousFetch;
   }

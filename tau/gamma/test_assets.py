@@ -397,6 +397,27 @@ def test_line_and_range_summary_controls() -> None:
     assert "compactionErrorMessage" in panels
     assert "parseCompactionPrefix" in panels
     assert "compaction-item" in read("style.css")
+    assert "listSessionShellJobs" in api and "listSessionShellJobs" in panels
+    assert "getSessionShellJobOutput" in api and "getSessionShellJobOutput" in panels
+    assert "killSessionShellJob" in api and "killSessionShellJob" in panels
+    assert "session-shell-jobs" in panels
+    assert "shell-jobs-owner" in panels
+    assert "shell-jobs-status" in panels
+    assert "shell-jobs-refresh" in panels
+    assert "shell-job-item" in panels
+    assert "shell-job-output" in panels
+    assert "shell-job-stdout" in panels
+    assert "shell-job-stderr" in panels
+    assert "shell-job-kill" in panels
+    assert "shell-job-output-btn" in panels
+    assert "loadShellJobs" in panels
+    assert "renderShellJobs" in panels
+    assert "loadShellJobOutput" in panels
+    assert "killShellJob" in panels
+    assert "renderShellJobOwnerOptions" in panels
+    assert "normalizeShellJobs" in panels
+    assert "shellJobErrorMessage" in panels
+    assert "shell-job-output" in read("style.css")
     assert "agent-approval" in panels
     assert "showApproval" in panels
     assert "resolveToolPresentation" in panels
