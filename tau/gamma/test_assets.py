@@ -279,6 +279,12 @@ def test_line_and_range_summary_controls() -> None:
     assert "model-dyn-summary-timeout" in panels
     assert "model-dyn-summary-state" in panels
     assert "renderDynSummaryState" in panels
+    assert "tool_max_result_tokens" in panels
+    assert "model-tool-max-result-tokens" in panels
+    assert "model-tool-max-result-state" in panels
+    assert "renderToolMaxResultState" in panels
+    assert "parseToolMaxResultTokens" in panels
+    assert "toolMaxResultTokensSupported" in panels
     assert "uploadBlob" in api and "uploadBlob" in panels
     assert "blobUrl" in api and "blobUrl" in panels
     assert "agent-file" in panels

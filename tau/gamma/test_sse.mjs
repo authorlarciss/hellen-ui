@@ -59,6 +59,7 @@ import {
   normalizeShellJobs,
   normalizeTurnStatus,
   parseCompactionPrefix,
+  parseToolMaxResultTokens,
   participantDisplayName,
   resolveToolErrorCode,
   resolveToolPresentation,
@@ -372,6 +373,7 @@ test("model settings client reads and updates safe payload", async () => {
         dyn_summary_max_chars: 800,
         dyn_summary_timeout: 30,
         dyn_summary_configured: true,
+        tool_max_result_tokens: 4000,
         saved: true,
         applied: false,
         restart_required: true,
@@ -397,6 +399,7 @@ test("model settings client reads and updates safe payload", async () => {
       dyn_summary_model: "summary/summary-1",
       dyn_summary_max_chars: 800,
       dyn_summary_timeout: 30,
+      tool_max_result_tokens: 4000,
     });
     assert.equal(calls[0].url, "/api/v1/model-settings");
     assert.equal(calls[0].options.method, "GET");
@@ -412,6 +415,7 @@ test("model settings client reads and updates safe payload", async () => {
     assert.equal(body.dyn_summary_model, "summary/summary-1");
     assert.equal(body.dyn_summary_max_chars, 800);
     assert.equal(body.dyn_summary_timeout, 30);
+    assert.equal(body.tool_max_result_tokens, 4000);
   } finally {
     globalThis.fetch = previousFetch;
   }
@@ -1158,4 +1162,15 @@ test("mapStreamEvent preserves turn lifecycle on message.start/done", () => {
   assert.equal(done.status, "partial");
   assert.equal(done.finish_reason, "max_output");
   assert.equal(done.error_code, "limit");
+});
+
+
+test("tool_max_result_tokens parser supports 4000/off/empty/default", () => {
+  assert.equal(parseToolMaxResultTokens("4000"), 4000);
+  assert.equal(parseToolMaxResultTokens(" 128 "), 128);
+  assert.equal(parseToolMaxResultTokens(""), null);
+  assert.equal(parseToolMaxResultTokens("off"), null);
+  assert.equal(parseToolMaxResultTokens("NULL"), null);
+  assert.throws(() => parseToolMaxResultTokens("0"), /positive integer/);
+  assert.throws(() => parseToolMaxResultTokens("abc"), /positive integer/);
 });

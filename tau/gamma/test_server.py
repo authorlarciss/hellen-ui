@@ -130,6 +130,7 @@ class FakeRuntime(BaseHTTPRequestHandler):
                     "dyn_summary_max_chars": 800,
                     "dyn_summary_timeout": 30,
                     "dyn_summary_configured": True,
+                    "tool_max_result_tokens": 4000,
                     "saved": True,
                     "applied": False,
                     "restart_required": True,
@@ -727,6 +728,12 @@ class FakeRuntime(BaseHTTPRequestHandler):
                     {"code": "bad_request", "message": "dyn_summary_max_chars must be positive"},
                 )
                 return
+            if body.get("tool_max_result_tokens") == 0:
+                self._json(
+                    400,
+                    {"code": "bad_request", "message": "tool_max_result_tokens must be positive"},
+                )
+                return
             description_model = body.get("description_model")
             dyn_summary_model = body.get("dyn_summary_model")
             self._json(
@@ -743,6 +750,7 @@ class FakeRuntime(BaseHTTPRequestHandler):
                     "dyn_summary_max_chars": body.get("dyn_summary_max_chars", 800),
                     "dyn_summary_timeout": body.get("dyn_summary_timeout", 30.0),
                     "dyn_summary_configured": bool(dyn_summary_model),
+                    "tool_max_result_tokens": body.get("tool_max_result_tokens", 4000),
                     "saved": True,
                     "applied": False,
                     "restart_required": True,
@@ -1069,6 +1077,7 @@ def test_model_settings_proxy(ui: Any) -> None:
     assert payload["dyn_summary_max_chars"] == 800
     assert payload["dyn_summary_timeout"] == 30
     assert payload["dyn_summary_configured"] is True
+    assert payload["tool_max_result_tokens"] == 4000
     assert "api_key" not in payload
     assert FakeRuntime.auth[-1] == "Bearer secret"
 
@@ -1084,6 +1093,7 @@ def test_model_settings_proxy(ui: Any) -> None:
                 "dyn_summary_model": "summary/summary-2",
                 "dyn_summary_max_chars": 640,
                 "dyn_summary_timeout": 20,
+                "tool_max_result_tokens": 1200,
             }
         ).encode(),
         headers={"Content-Type": "application/json", "X-Hellen-Api": "1"},
@@ -1101,6 +1111,7 @@ def test_model_settings_proxy(ui: Any) -> None:
     assert updated["dyn_summary_max_chars"] == 640
     assert updated["dyn_summary_timeout"] == 20
     assert updated["dyn_summary_configured"] is True
+    assert updated["tool_max_result_tokens"] == 1200
 
 
 def test_blob_upload_download_and_message_attachments(ui: Any) -> None:

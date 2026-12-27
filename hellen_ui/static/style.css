@@ -1279,6 +1279,8 @@ body:not(.agent-mode) .composer-wrap { display: none; }
 .model-cost-warning { color: var(--warn); }
 #model-description-state[data-configured="true"] { color: var(--warn); }
 #model-dyn-summary-state[data-configured="true"] { color: var(--warn); }
+#model-tool-max-result-state[data-value="invalid"] { color: var(--bad); }
+#model-tool-max-result-state[data-value="off"] { color: var(--muted); }
 
 /* ── User-input steps (ADR-0011) и очередь composer ─────────────────── */
 .turn-steps { display: grid; gap: 6px; min-width: 0; }

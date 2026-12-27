@@ -556,6 +556,16 @@ export function shellJobErrorMessage(problem, action = "Shell job") {
   return `${action}: ${problem?.message ?? problem}`;
 }
 
+export function parseToolMaxResultTokens(raw) {
+  const text = String(raw ?? "").trim();
+  if (!text || text.toLowerCase() === "off" || text.toLowerCase() === "null") return null;
+  const number = Number(text);
+  if (!Number.isInteger(number) || number < 1) {
+    throw new RangeError("tool_max_result_tokens must be a positive integer or off/empty");
+  }
+  return number;
+}
+
 export function capabilityLabel(item) {
   if (item == null) return "";
   if (typeof item === "string") return item;
@@ -4443,6 +4453,7 @@ export class SettingsPanel extends Panel {
     this.modelSettings = null;
     this.capabilities = null;
     this.dynSummarySupported = true;
+    this.toolMaxResultTokensSupported = false;
   }
 
   async mount(root, context) {
@@ -4480,6 +4491,13 @@ export class SettingsPanel extends Panel {
           <label class="field">Tools (через запятую; true/false — все/без)
             <textarea id="model-tools" rows="2"></textarea>
           </label>
+          <div class="field-grid">
+            <label class="field">Tool max result tokens
+              <input id="model-tool-max-result-tokens" type="number" min="1" step="1"
+                value="4000" placeholder="4000; пусто/off — выключено">
+            </label>
+          </div>
+          <div id="model-tool-max-result-state" class="meta"></div>
           <fieldset class="model-description-settings">
             <legend>Описания инструментов</legend>
             <p class="hint left model-cost-warning">
@@ -4577,6 +4595,9 @@ export class SettingsPanel extends Panel {
     });
     this.root.querySelector("#model-dyn-summary-model").addEventListener("input", () => {
       this.renderDynSummaryState();
+    });
+    this.root.querySelector("#model-tool-max-result-tokens").addEventListener("input", () => {
+      this.renderToolMaxResultState();
     });
     await this.loadRoles();
     await this.loadModelSettings();
@@ -4806,6 +4827,9 @@ export class SettingsPanel extends Panel {
           "dyn_summary_timeout" in settings ||
           "dyn_summary_configured" in settings),
     );
+    this.toolMaxResultTokensSupported = Boolean(
+      settings && "tool_max_result_tokens" in settings,
+    );
     const set = (id, value) => {
       const input = this.root.querySelector(`#${id}`);
       if (input) input.value = value ?? "";
@@ -4828,6 +4852,14 @@ export class SettingsPanel extends Panel {
     set("model-dyn-summary-model", settings?.dyn_summary_model ?? "");
     set("model-dyn-summary-max-chars", settings?.dyn_summary_max_chars ?? 800);
     set("model-dyn-summary-timeout", settings?.dyn_summary_timeout ?? 30);
+    set(
+      "model-tool-max-result-tokens",
+      this.toolMaxResultTokensSupported
+        ? settings?.tool_max_result_tokens === null
+          ? ""
+          : (settings?.tool_max_result_tokens ?? 4000)
+        : 4000,
+    );
     set("model-tools", Array.isArray(settings?.tools)
       ? settings.tools.join(", ")
       : typeof settings?.tools === "boolean"
@@ -4842,6 +4874,7 @@ export class SettingsPanel extends Panel {
     if (clear) clear.checked = false;
     this.renderDescriptionState();
     this.renderDynSummaryState();
+    this.renderToolMaxResultState();
     const status = this.root.querySelector("#model-settings-status");
     if (status) {
       status.textContent = [
@@ -4854,6 +4887,7 @@ export class SettingsPanel extends Panel {
         `description_model: ${settings?.description_model ?? "—"}`,
         `dyn_summary_configured: ${Boolean(settings?.dyn_summary_configured ?? settings?.dyn_summary_model)}`,
         `dyn_summary_model: ${settings?.dyn_summary_model ?? "—"}`,
+        `tool_max_result_tokens: ${settings?.tool_max_result_tokens === null ? "off" : settings?.tool_max_result_tokens ?? "—"}`,
         `saved: ${Boolean(settings?.saved)}`,
         `applied: ${Boolean(settings?.applied)}`,
         `restart_required: ${Boolean(settings?.restart_required)}`,
@@ -4883,6 +4917,31 @@ export class SettingsPanel extends Panel {
       ? `dyn_summary_configured: true · ${value} (расходует токены API)`
       : "dyn_summary_configured: false · пусто — выжимки выключены";
     state.dataset.configured = String(Boolean(value));
+  }
+
+  renderToolMaxResultState() {
+    const input = this.root?.querySelector("#model-tool-max-result-tokens");
+    const state = this.root?.querySelector("#model-tool-max-result-state");
+    if (!state) return;
+    const raw = input?.value.trim() ?? "";
+    let value;
+    try {
+      value = parseToolMaxResultTokens(raw);
+    } catch {
+      state.textContent = "tool_max_result_tokens: invalid (целое >= 1 или off/пусто)";
+      state.dataset.value = "invalid";
+      return;
+    }
+    if (value === null) {
+      state.textContent = "tool_max_result_tokens: off (null)";
+      state.dataset.value = "off";
+    } else {
+      state.textContent = `tool_max_result_tokens: ${value}`;
+      state.dataset.value = String(value);
+    }
+    if (!this.toolMaxResultTokensSupported) {
+      state.textContent += " · default (runtime fallback)";
+    }
   }
 
   readModelSettings() {
@@ -4925,6 +4984,11 @@ export class SettingsPanel extends Panel {
       body.dyn_summary_model = text("model-dyn-summary-model") || null;
       body.dyn_summary_max_chars = integer("model-dyn-summary-max-chars") ?? 800;
       body.dyn_summary_timeout = positive("model-dyn-summary-timeout") ?? 30;
+    }
+    if (this.toolMaxResultTokensSupported) {
+      body.tool_max_result_tokens = parseToolMaxResultTokens(
+        text("model-tool-max-result-tokens"),
+      );
     }
     const url = text("model-url");
     if (url) body.url = url;
