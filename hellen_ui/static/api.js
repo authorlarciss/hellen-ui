@@ -74,6 +74,21 @@ export async function getEntity(id) {
   return request(`/api/v1/entities/${encodeURIComponent(id)}`);
 }
 
+export async function listArchiveEntities(
+  archiveId,
+  { kind = "", q = "", includeDeleted = false, limit = 50, offset = 0 } = {},
+) {
+  const params = new URLSearchParams();
+  if (kind) params.set("kind", kind);
+  if (q) params.set("q", q);
+  params.set("include_deleted", includeDeleted ? "true" : "false");
+  params.set("limit", String(limit));
+  params.set("offset", String(offset));
+  return request(
+    `/api/v1/archives/${encodeURIComponent(archiveId)}/entities?${params.toString()}`,
+  );
+}
+
 export async function listArchives({
   owner = "",
   status = "",

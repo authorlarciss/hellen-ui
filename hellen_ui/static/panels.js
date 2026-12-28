@@ -29,6 +29,7 @@ import {
   listAgentRoles,
   listAgentSessions,
   listAgents,
+  listArchiveEntities,
   listArchives,
   listEntities,
   listSessionCompactions,
@@ -835,10 +836,12 @@ export class Panel {
 export class ArchivePanel extends Panel {
   constructor() {
     super({ id: "archive", title: "Архив" });
-    this.state = { kind: "", text: "", limit: 50, offset: 0 };
+    this.state = { kind: "", text: "", includeDeleted: false, limit: 50, offset: 0 };
     this.selected = null;
     this.selectedDetail = null;
     this.total = null;
+    this.currentArchiveId = null;
+    this.entitiesSeq = 0;
     this.archiveCatalog = [];
     this.archiveCatalogSeq = 0;
     this.archiveCatalogAvailable = true;
@@ -875,7 +878,10 @@ export class ArchivePanel extends Panel {
           <h2>Архив</h2>
           <p class="muted">Память Hellen: разговоры, сообщения, артефакты. Архив только для чтения.</p>
         </div>
-        <span id="archive-total" class="pill">всего: —</span>
+        <div class="archive-head-meta">
+          <span id="archive-object-scope" class="pill" hidden></span>
+          <span id="archive-total" class="pill">всего: —</span>
+        </div>
       </div>
       <div id="archive-error" class="error" hidden></div>
       <section id="archive-catalog-section" class="archive-catalog-section">
@@ -995,6 +1001,7 @@ export class ArchivePanel extends Panel {
             </div>
           </form>
           <div class="setup-actions">
+            <button type="button" id="archive-deselect" class="ghost small">Снять выбор</button>
             <button type="button" id="archive-delete" class="ghost small">Удалить</button>
             <button type="button" id="archive-restore" class="ghost small" hidden>Восстановить</button>
           </div>
@@ -1023,6 +1030,7 @@ export class ArchivePanel extends Panel {
     const url = new URLSearchParams(window.location.search);
     this.state.kind = url.get("kind") || "";
     this.state.text = url.get("text") || "";
+    this.state.includeDeleted = url.get("include_deleted") === "true";
     this.state.limit = Number(url.get("limit")) || 50;
     this.syncRailValues();
     this.syncArchiveCatalogFilters();
@@ -1058,6 +1066,9 @@ export class ArchivePanel extends Panel {
       event.preventDefault();
       void this.saveArchiveEdit();
     });
+    this.root.querySelector("#archive-deselect")?.addEventListener("click", () => {
+      this.deselectArchive();
+    });
     this.root.querySelector("#archive-delete")?.addEventListener("click", () => {
       void this.deleteSelectedArchive();
     });
@@ -1085,6 +1096,7 @@ export class ArchivePanel extends Panel {
         <label class="rail-label">Лимит
           <input id="archive-limit" type="number" min="1" max="200" value="50">
         </label>
+        <label class="checkbox"><input id="archive-include-deleted" type="checkbox"> include deleted</label>
         <div class="rail-actions">
           <button type="submit" class="primary small">Найти</button>
           <button type="button" id="archive-refresh" class="ghost small">Обновить</button>
@@ -1109,9 +1121,11 @@ export class ArchivePanel extends Panel {
     const kind = this.railRoot.querySelector("#archive-kind");
     const text = this.railRoot.querySelector("#archive-text");
     const limit = this.railRoot.querySelector("#archive-limit");
+    const includeDeleted = this.railRoot.querySelector("#archive-include-deleted");
     if (kind) kind.value = this.state.kind;
     if (text) text.value = this.state.text;
     if (limit) limit.value = String(this.state.limit);
+    if (includeDeleted) includeDeleted.checked = Boolean(this.state.includeDeleted);
   }
 
   handleRuntimeEvent(event) {
@@ -1139,11 +1153,15 @@ export class ArchivePanel extends Panel {
     this.state.kind = this.railRoot.querySelector("#archive-kind").value;
     this.state.text = this.railRoot.querySelector("#archive-text").value.trim();
     this.state.limit = Number(this.railRoot.querySelector("#archive-limit").value) || 50;
+    this.state.includeDeleted = Boolean(
+      this.railRoot.querySelector("#archive-include-deleted")?.checked,
+    );
     this.state.offset = 0;
 
     const url = new URLSearchParams();
     if (this.state.kind) url.set("kind", this.state.kind);
     if (this.state.text) url.set("text", this.state.text);
+    if (this.state.includeDeleted) url.set("include_deleted", "true");
     if (this.state.limit !== 50) url.set("limit", String(this.state.limit));
     const suffix = url.toString();
     window.history.replaceState(null, "", suffix ? `?${suffix}` : window.location.pathname);
@@ -1152,17 +1170,38 @@ export class ArchivePanel extends Panel {
 
   async load() {
     void this.loadArchiveCatalog();
+    await this.loadObjectList();
+  }
+
+  async loadObjectList() {
     const error = this.root.querySelector("#archive-error");
     const list = this.root.querySelector("#archive-list");
+    const archiveId = this.selectedArchive?.archive_id ?? this.selectedArchive?.id ?? null;
+    const seq = ++this.entitiesSeq;
     error.hidden = true;
-    list.replaceChildren();
 
     try {
-      const payload = await listEntities(this.state);
+      const payload = archiveId
+        ? await listArchiveEntities(archiveId, {
+            kind: this.state.kind,
+            q: this.state.text,
+            includeDeleted: this.state.includeDeleted,
+            limit: this.state.limit,
+            offset: this.state.offset,
+          })
+        : await listEntities(this.state);
+      if (seq !== this.entitiesSeq) return;
       this.total = Number(payload.total) || 0;
+      this.currentArchiveId = payload.archive_id ?? archiveId;
       this.root.querySelector("#archive-total").textContent = `всего: ${payload.total}`;
+      const scope = this.root.querySelector("#archive-object-scope");
+      if (scope) {
+        scope.hidden = !this.currentArchiveId;
+        scope.textContent = this.currentArchiveId ? `архив: ${this.currentArchiveId}` : "";
+      }
       this.renderContextPanel();
       const cards = payload.entities ?? [];
+      list.replaceChildren();
       if (cards.length === 0) {
         const empty = document.createElement("p");
         empty.className = "muted";
@@ -1172,8 +1211,21 @@ export class ArchivePanel extends Panel {
       for (const entity of cards) {
         list.append(this.card(entity));
       }
-      this.context?.status?.(`Агора: ${payload.total} объектов`);
+      this.context?.status?.(
+        this.currentArchiveId
+          ? `Архив ${this.currentArchiveId}: ${payload.total} объектов`
+          : `Агора: ${payload.total} объектов`,
+      );
     } catch (problem) {
+      if (seq !== this.entitiesSeq) return;
+      if (archiveId && (problem?.status === 404 || problem?.status === 503)) {
+        // Старый runtime: оставляем текущий список объектов нетронутым.
+        error.hidden = false;
+        error.textContent = `Объекты архива недоступны в этом runtime; показан текущий список (${problem?.message ?? problem}).`;
+        this.context?.status?.("Объекты архива недоступны; текущий список сохранён");
+        this.renderContextPanel();
+        return;
+      }
       error.hidden = false;
       error.textContent = problem.message ?? String(problem);
       this.context?.status?.(`Ошибка Агоры: ${problem.message ?? problem}`);
@@ -1239,6 +1291,7 @@ export class ArchivePanel extends Panel {
         this.selectedArchive = null;
         this.renderArchiveCatalogEditor();
         this.renderContextPanel();
+        void this.loadObjectList();
       } else if (problem?.status !== 503) {
         this.showArchiveEditorError(archiveErrorMessage(problem, "Обновление карточки"));
       }
@@ -1367,7 +1420,11 @@ export class ArchivePanel extends Panel {
     rev.textContent = `rev: ${archive.rev ?? "—"} · id: ${id}`;
     button.append(head, type, status, owner, tags, stats, rev);
     button.addEventListener("click", () => {
-      void this.selectArchive(archive);
+      if (this.selectedArchive?.archive_id === id) {
+        this.deselectArchive();
+      } else {
+        void this.selectArchive(archive);
+      }
     });
     return button;
   }
@@ -1418,6 +1475,7 @@ export class ArchivePanel extends Panel {
     this.renderArchiveCatalog();
     this.renderArchiveCatalogEditor();
     this.renderContextPanel();
+    void this.loadObjectList();
     const id = archive.archive_id ?? archive.id;
     try {
       const full = await getArchive(id);
@@ -1432,6 +1490,18 @@ export class ArchivePanel extends Panel {
         this.showArchiveEditorError(archiveErrorMessage(problem, "Карточка архива"));
       }
     }
+  }
+
+  deselectArchive() {
+    if (!this.selectedArchive) return;
+    this.selectedArchive = null;
+    this.selected = null;
+    this.selectedDetail = null;
+    this.renderArchiveCatalog();
+    this.renderArchiveCatalogEditor();
+    this.renderContextPanel();
+    this.closeDetail();
+    void this.loadObjectList();
   }
 
   parseArchiveTags(raw) {
@@ -1675,6 +1745,7 @@ export class ArchivePanel extends Panel {
     const badges = document.createElement("span");
     badges.className = "chip-row";
     badges.append(badge(entity.readonly ? "readonly" : "writable", "badge readonly"));
+    if (entity.deleted) badges.append(badge("deleted", "badge readonly"));
 
     article.append(kind, title, meta, badges);
     article.addEventListener("click", () => {
@@ -1702,10 +1773,12 @@ export class ArchivePanel extends Panel {
   async select(entity) {
     this.selected = entity;
     this.selectedDetail = null;
+    const hadArchive = Boolean(this.selectedArchive);
     this.selectedArchive = null;
     this.renderArchiveCatalog();
     this.renderArchiveCatalogEditor();
     this.renderContextPanel();
+    if (hadArchive) void this.loadObjectList();
     const body = this.root.querySelector("#archive-body");
     for (const card of this.root.querySelectorAll(".archive-card")) {
       card.setAttribute("aria-selected", String(card.dataset.entityId === entity.id));

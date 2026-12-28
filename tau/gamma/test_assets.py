@@ -602,5 +602,12 @@ def test_stage_a_shell_wiring() -> None:
     assert "archive.card.stats_updated" in api_js
     assert "scheduleArchiveCatalogReload" in panels
     assert "reloadArchiveCatalogAndSelection" in panels
+    assert "listArchiveEntities" in api_js and "listArchiveEntities" in panels
+    assert "loadObjectList" in panels
+    assert "deselectArchive" in panels
+    assert "archive-deselect" in panels
+    assert "archive-object-scope" in panels
+    assert "archive-include-deleted" in panels
+    assert "archive-head-meta" in read("style.css")
     assert "applyFilters" in panels
     assert "replaceState" in panels

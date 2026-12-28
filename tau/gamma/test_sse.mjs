@@ -22,6 +22,7 @@ import {
   killSessionShellJob,
   listAgentApprovals,
   listAgents,
+  listArchiveEntities,
   listArchives,
   listSessionCompactions,
   listSessionInbox,
@@ -1352,6 +1353,13 @@ test("archives API client list/get/create/update/delete/restore/stats", async ()
     await deleteArchive("arc-1", 2);
     await restoreArchive("arc-1", 3);
     await updateArchiveStats("arc-1", { expected_rev: 4, object_count: 5 });
+    await listArchiveEntities("arc-1", {
+      kind: "session",
+      q: "needle",
+      includeDeleted: true,
+      limit: 10,
+      offset: 20,
+    });
     assert.equal(
       calls[0].url,
       "/api/v1/archives?owner=alice&status=archived&favorite=true&title=alpha&sort_by=title&order=asc&limit=10&offset=20",
@@ -1371,6 +1379,10 @@ test("archives API client list/get/create/update/delete/restore/stats", async ()
     assert.equal(calls[6].url, "/api/v1/archives/arc-1/stats");
     assert.equal(calls[6].options.method, "PATCH");
     assert.equal(JSON.parse(calls[6].options.body).object_count, 5);
+    assert.equal(
+      calls[7].url,
+      "/api/v1/archives/arc-1/entities?kind=session&q=needle&include_deleted=true&limit=10&offset=20",
+    );
   } finally {
     globalThis.fetch = previousFetch;
   }

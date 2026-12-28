@@ -178,6 +178,42 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 },
             )
             return
+        if path == "/api/v1/archives/arc-1/entities":
+            self._json(
+                200,
+                {
+                    "archive_id": "arc-1",
+                    "entities": [
+                        {
+                            "id": "scoped-1",
+                            "kind": "hellen.session",
+                            "archive_id": "arc-1",
+                            "rev": 1,
+                            "deleted": False,
+                            "updated_at": "2026-12-26T00:00:00+00:00",
+                            "facets": {"text": [{"kind": "text", "value": "needle"}]},
+                        }
+                    ],
+                    "items": [
+                        {
+                            "id": "scoped-1",
+                            "kind": "hellen.session",
+                            "archive_id": "arc-1",
+                            "rev": 1,
+                            "deleted": False,
+                            "updated_at": "2026-12-26T00:00:00+00:00",
+                            "facets": {"text": [{"kind": "text", "value": "needle"}]},
+                        }
+                    ],
+                    "ids": ["scoped-1"],
+                    "count": 1,
+                    "total": 1,
+                    "limit": 10,
+                    "offset": 0,
+                    "include_deleted": True,
+                },
+            )
+            return
         if path == "/api/v1/archives/arc-1":
             self._json(
                 200,
@@ -1522,6 +1558,19 @@ def test_archives_catalog_proxy(ui: Any) -> None:
     assert archives[0]["favorite"] is True
     assert archives[0]["object_count"] == 3
     assert archives[0]["storage_bytes"] == 2048
+
+    status, _, body = get(
+        port,
+        "/api/v1/archives/arc-1/entities?kind=session&q=needle&include_deleted=true&limit=10&offset=0",
+    )
+    assert status == 200
+    scoped = json.loads(body)
+    assert scoped["archive_id"] == "arc-1"
+    assert scoped["entities"][0]["archive_id"] == "arc-1"
+    assert scoped["include_deleted"] is True
+    assert FakeRuntime.seen[-1][0].endswith(
+        "/api/v1/archives/arc-1/entities?kind=session&q=needle&include_deleted=true&limit=10&offset=0"
+    )
 
     status, _, body = get(port, "/api/v1/archives/arc-1")
     assert status == 200
