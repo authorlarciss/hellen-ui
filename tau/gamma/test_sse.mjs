@@ -10,6 +10,7 @@ import {
   cancelSessionInbox,
   createRole,
   createSessionCompaction,
+  createSessionNote,
   debounce,
   denyAgentApproval,
   getAgentApproval,
@@ -21,14 +22,17 @@ import {
   listSessionCompactions,
   listSessionInbox,
   listSessionInvocations,
+  listSessionNotes,
   listSessionParticipants,
   listSessionShellJobs,
   mapStreamEvent,
+  reviseSessionNote,
   queueSessionInbox,
   normalizeRuntimeEvent,
   streamAgentMessage,
   subscribeRuntimeEvents,
   updateModelSettings,
+  updateSessionNote,
   uploadBlob,
   updateRole,
 } from "../../hellen_ui/static/api.js";
@@ -56,8 +60,11 @@ import {
   normalizeDescriptionSource,
   normalizeInvocations,
   normalizeParticipants,
+  normalizeNotes,
   normalizeShellJobs,
   normalizeTurnStatus,
+  noteErrorMessage,
+  noteVisibilityLabel,
   parseCompactionPrefix,
   parseToolMaxResultTokens,
   participantDisplayName,
@@ -188,6 +195,11 @@ test("subscribeRuntimeEvents unwraps runtime envelopes and closes", () => {
       type: "session.compaction.created",
       data: { session_id: "s1", compaction: { id: "cmp-1" } },
     });
+    source.emit("session.note.created", {
+      event_id: "evt-9",
+      type: "session.note.created",
+      data: { session_id: "s1", note: { id: "note-1", text: "hello" } },
+    });
 
     assert.deepEqual(
       received.map((event) => event.type),
@@ -200,6 +212,7 @@ test("subscribeRuntimeEvents unwraps runtime envelopes and closes", () => {
         "session.participant_added",
         "session.participant.invocation.queued",
         "session.compaction.created",
+        "session.note.created",
       ],
     );
     assert.equal(received[0].data.approval_id, "a1");
@@ -1184,4 +1197,69 @@ test("tool_max_result_tokens parser supports 4000/off/empty/default", () => {
   assert.equal(parseToolMaxResultTokens("NULL"), null);
   assert.throws(() => parseToolMaxResultTokens("0"), /positive integer/);
   assert.throws(() => parseToolMaxResultTokens("abc"), /positive integer/);
+});
+
+
+test("notes helpers normalize notes and visibility/errors", () => {
+  const notes = normalizeNotes({
+    notes: [
+      {
+        id: "n1",
+        author: "user",
+        owner: "shared",
+        visibility: "shared",
+        text: "a",
+        supersedes: null,
+      },
+      { id: "n1", text: "b" },
+      { note_id: "n2", author: "agent", owner: "participant:alice", visibility: "participant" },
+    ],
+  });
+  assert.equal(notes.length, 2);
+  assert.equal(notes[0].text, "b");
+  assert.equal(noteVisibilityLabel(notes[0]), "shared");
+  assert.equal(noteVisibilityLabel(notes[1]), "participant");
+  assert.equal(noteVisibilityLabel({ owner: "participant:bob" }), "participant");
+  assert.match(noteErrorMessage({ status: 400 }, "Note"), /400/);
+  assert.match(noteErrorMessage({ status: 409 }, "Note"), /409/);
+  assert.match(noteErrorMessage({ status: 404 }, "Note"), /404/);
+  assert.match(noteErrorMessage({ status: 403 }, "Note"), /403/);
+});
+
+test("notes API client lists, creates, updates and revises", async () => {
+  const previousFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, options });
+    return new Response(
+      JSON.stringify({ id: "note-1", note_id: "note-1", text: "note" }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  };
+  try {
+    const listed = await listSessionNotes("s1", { owner: "participant:alice", activeOnly: false });
+    assert.equal(listed.id, "note-1");
+    await createSessionNote("s1", { text: "create", author: "agent", owner: "shared" });
+    await updateSessionNote("s1", "note-1", { text: "edit", owner: "shared" });
+    await reviseSessionNote("s1", "note-1", {
+      text: "revise",
+      author: "user",
+      owner: "shared",
+    });
+    assert.equal(
+      calls[0].url,
+      "/api/v1/sessions/s1/notes?owner=participant%3Aalice&active_only=0",
+    );
+    assert.equal(calls[1].url, "/api/v1/sessions/s1/notes");
+    assert.equal(calls[1].options.method, "POST");
+    assert.equal(JSON.parse(calls[1].options.body).author, "agent");
+    assert.equal(calls[2].url, "/api/v1/sessions/s1/notes/note-1?owner=shared");
+    assert.equal(calls[2].options.method, "PATCH");
+    assert.equal(JSON.parse(calls[2].options.body).text, "edit");
+    assert.equal(calls[3].url, "/api/v1/sessions/s1/notes/note-1/revise?owner=shared");
+    assert.equal(calls[3].options.method, "POST");
+    assert.equal(JSON.parse(calls[3].options.body).author, "user");
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
 });

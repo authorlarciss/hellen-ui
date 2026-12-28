@@ -8,6 +8,7 @@ import {
   createAgentRangeSummary,
   createAgentSession,
   createSessionCompaction,
+  createSessionNote,
   createRole,
   debounce,
   denyAgentApproval,
@@ -29,13 +30,16 @@ import {
   listSessionCompactions,
   listSessionInbox,
   listSessionInvocations,
+  listSessionNotes,
   listSessionParticipants,
   listSessionShellJobs,
   queueSessionInbox,
+  reviseSessionNote,
   setAgentLineTip,
   streamAgentMessage,
   updateModelSettings,
   updateRole,
+  updateSessionNote,
   uploadBlob,
 } from "./api.js";
 
@@ -572,6 +576,56 @@ export function parseToolMaxResultTokens(raw) {
   return number;
 }
 
+export function normalizeNotes(input) {
+  const nested =
+    input?.note ??
+    (input && typeof input === "object" && (input.id || input.note_id) ? input : null);
+  const raw = Array.isArray(input)
+    ? input
+    : nested
+      ? [nested]
+      : input?.notes ?? input?.items ?? [];
+  const map = new Map();
+  for (const item of Array.isArray(raw) ? raw : Object.values(raw ?? {})) {
+    if (!item || typeof item !== "object") continue;
+    const id = item.id ?? item.note_id;
+    if (!id) continue;
+    map.set(String(id), {
+      ...(map.get(String(id)) ?? {}),
+      ...item,
+      id: String(id),
+      note_id: String(item.note_id ?? id),
+    });
+  }
+  return [...map.values()];
+}
+
+export function noteVisibilityLabel(note) {
+  const visibility = String(note?.visibility ?? "").trim().toLowerCase();
+  if (visibility === "shared" || visibility === "participant" || visibility === "private") {
+    return visibility;
+  }
+  const owner = String(note?.owner ?? "");
+  if (owner.startsWith("participant:")) return "participant";
+  if (owner === "shared" || !owner) return "shared";
+  return "unknown";
+}
+
+export function noteErrorMessage(problem, action = "Note") {
+  const status = problem?.status;
+  const code = problem?.code;
+  if (status === 403 || code === "forbidden") return `${action}: нет прав (403)`;
+  if (status === 404 || code === "note_not_found" || code === "session_not_found") {
+    return `${action}: не найдено (404)`;
+  }
+  if (status === 409 || code === "note_conflict" || code === "note_exists") {
+    return `${action}: конфликт note (409)`;
+  }
+  if (status === 400 || code === "bad_request") return `${action}: ошибка валидации (400)`;
+  if (status === 503 || code === "sessions_unavailable") return `${action}: недоступно (503)`;
+  return `${action}: ${problem?.message ?? problem}`;
+}
+
 export function capabilityLabel(item) {
   if (item == null) return "";
   if (typeof item === "string") return item;
@@ -1026,6 +1080,13 @@ export class AgentPanel extends Panel {
     this.shellJobsAvailable = true;
     this.selectedShellJobId = null;
     this.shellJobOutput = null;
+    this.notes = [];
+    this.notesSeq = 0;
+    this.notesAvailable = true;
+    this.noteEditor = null;
+    this.scheduleNotesReload = debounce(() => {
+      if (this.current) void this.loadNotes(this.current);
+    }, 250);
     this.approvalsLoadSeq = 0;
     this.approvalDetailSeq = 0;
     this.approvalLimit = 20;
@@ -1213,6 +1274,63 @@ export class AgentPanel extends Panel {
             </div>
           </div>
         </section>
+        <section class="params-section chat-only" id="session-notes-section">
+          <div class="params-head">
+            <h3>Notes</h3>
+            <span id="notes-count" class="pill">0</span>
+            <button type="button" id="notes-refresh" class="icon-btn" title="Обновить notes">⟳</button>
+          </div>
+          <div class="filters note-filters">
+            <label>Owner
+              <select id="notes-owner-filter">
+                <option value="shared">shared</option>
+              </select>
+            </label>
+            <label class="checkbox"><input id="notes-active-only" type="checkbox" checked> active only</label>
+          </div>
+          <div id="notes-error" class="error" hidden></div>
+          <form id="note-create-form" class="note-create">
+            <label class="field">Новая note
+              <textarea id="note-create-text" rows="2" placeholder="Текст заметки"></textarea>
+            </label>
+            <div class="field-grid">
+              <label class="field">Author
+                <select id="note-create-author">
+                  <option value="user">user</option>
+                  <option value="agent">agent</option>
+                </select>
+              </label>
+              <label class="field">Owner
+                <select id="note-create-owner">
+                  <option value="shared">shared</option>
+                </select>
+              </label>
+            </div>
+            <label class="field">Supersedes
+              <input id="note-create-supersedes" placeholder="note_id (необязательно)" autocomplete="off">
+            </label>
+            <div class="setup-actions">
+              <button type="submit" id="note-create-save" class="primary small">Создать note</button>
+            </div>
+          </form>
+          <div id="note-editor" class="note-editor" hidden>
+            <div id="note-editor-title" class="note-editor-title"></div>
+            <label class="field">Text
+              <textarea id="note-editor-text" rows="2"></textarea>
+            </label>
+            <label class="field" id="note-editor-author-wrap" hidden>Author
+              <select id="note-editor-author">
+                <option value="user">user</option>
+                <option value="agent">agent</option>
+              </select>
+            </label>
+            <div class="setup-actions">
+              <button type="button" id="note-editor-save" class="primary small">Сохранить</button>
+              <button type="button" id="note-editor-cancel" class="ghost small">Отмена</button>
+            </div>
+          </div>
+          <div id="session-notes" class="note-list"></div>
+        </section>
         <section class="params-section chat-only" id="session-profile-section">
           <div class="params-head">
             <h3>Профиль сессии</h3>
@@ -1351,6 +1469,25 @@ export class AgentPanel extends Panel {
     this.q("#shell-job-output-refresh").addEventListener("click", () => {
       if (this.selectedShellJobId) void this.loadShellJobOutput(this.selectedShellJobId);
     });
+    this.q("#notes-refresh").addEventListener("click", () => {
+      void this.loadNotes();
+    });
+    this.q("#notes-owner-filter").addEventListener("change", () => {
+      void this.loadNotes();
+    });
+    this.q("#notes-active-only").addEventListener("change", () => {
+      void this.loadNotes();
+    });
+    this.q("#note-create-form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      void this.createNote();
+    });
+    this.q("#note-editor-save").addEventListener("click", () => {
+      void this.saveNoteEditor();
+    });
+    this.q("#note-editor-cancel").addEventListener("click", () => {
+      this.closeNoteEditor();
+    });
     this.q("#compaction-form").addEventListener("submit", (event) => {
       event.preventDefault();
       void this.createCompaction();
@@ -1390,6 +1527,7 @@ export class AgentPanel extends Panel {
       await this.loadInvocations(this.current);
       await this.loadCompactions(this.current);
       await this.loadShellJobs(this.current);
+      await this.loadNotes(this.current);
     }
   }
 
@@ -1640,6 +1778,7 @@ export class AgentPanel extends Panel {
     await this.loadInvocations(this.current);
     await this.loadCompactions(this.current);
     await this.loadShellJobs(this.current);
+    await this.loadNotes(this.current);
   }
 
   async loadSessionDetail(id) {
@@ -1704,6 +1843,12 @@ export class AgentPanel extends Panel {
     this.selectedShellJobId = null;
     this.shellJobOutput = null;
     this.renderShellJobs();
+    this.notesSeq += 1;
+    this.notes = [];
+    this.notesAvailable = true;
+    this.noteEditor = null;
+    this.closeNoteEditor();
+    this.renderNotes();
     this.selected.clear();
     this.summarizing = false;
     this.syncRangeButton();
@@ -1728,6 +1873,7 @@ export class AgentPanel extends Panel {
     void this.loadInvocations(id);
     void this.loadCompactions(id);
     void this.loadShellJobs(id);
+    void this.loadNotes(id);
     this.flushQueuedSession();
   }
 
@@ -2449,6 +2595,7 @@ export class AgentPanel extends Panel {
       if (tab) tab.title = `${label.textContent} · ${names.join(", ")}`;
     }
     this.renderShellJobOwnerOptions();
+    this.renderNoteOwnerOptions();
   }
 
   renderShellJobOwnerOptions() {
@@ -3033,6 +3180,214 @@ export class AgentPanel extends Panel {
       fragment.append(error);
     }
     return fragment;
+  }
+
+  renderNoteOwnerOptions() {
+    const filter = this.q("#notes-owner-filter");
+    const create = this.q("#note-create-owner");
+    const options = ["shared", ...this.participants.map((item) => `participant:${item.participant_id}`)];
+    for (const select of [filter, create]) {
+      if (!select) continue;
+      const previous = select.value || "shared";
+      select.replaceChildren();
+      for (const value of options) {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = value;
+        select.append(option);
+      }
+      select.value = options.includes(previous) ? previous : "shared";
+    }
+  }
+
+  showNotesError(message) {
+    const error = this.q("#notes-error");
+    if (!error) return;
+    error.hidden = message === "";
+    error.textContent = message;
+  }
+
+  async loadNotes(sessionId = this.current) {
+    if (!sessionId) {
+      this.notes = [];
+      this.renderNotes();
+      return;
+    }
+    const seq = ++this.notesSeq;
+    this.showNotesError("");
+    try {
+      const owner = this.q("#notes-owner-filter")?.value || "shared";
+      const activeOnly = Boolean(this.q("#notes-active-only")?.checked);
+      const payload = await listSessionNotes(sessionId, { owner, activeOnly });
+      if (seq !== this.notesSeq || this.current !== sessionId) return;
+      this.notes = normalizeNotes(payload);
+      this.notesAvailable = true;
+    } catch (problem) {
+      if (seq !== this.notesSeq || this.current !== sessionId) return;
+      this.notes = [];
+      if (problem?.status === 404 || problem?.status === 503) {
+        this.notesAvailable = false;
+        this.showNotesError("");
+      } else {
+        this.showNotesError(noteErrorMessage(problem, "Список notes"));
+      }
+    }
+    this.renderNotes();
+  }
+
+  renderNotes() {
+    const box = this.q("#session-notes");
+    if (!box) return;
+    const count = this.q("#notes-count");
+    if (count) count.textContent = String(this.notes.length);
+    const createForm = this.q("#note-create-form");
+    if (createForm) createForm.hidden = !this.notesAvailable;
+    const filter = this.q("#notes-owner-filter");
+    if (filter) filter.disabled = !this.notesAvailable;
+    const active = this.q("#notes-active-only");
+    if (active) active.disabled = !this.notesAvailable;
+    box.replaceChildren();
+    if (!this.notesAvailable) {
+      this.closeNoteEditor();
+      const note = document.createElement("p");
+      note.className = "muted";
+      note.textContent = "Notes недоступны в этом runtime.";
+      box.append(note);
+      return;
+    }
+    if (this.notes.length === 0) {
+      const note = document.createElement("p");
+      note.className = "muted";
+      note.textContent = "Notes нет.";
+      box.append(note);
+      return;
+    }
+    for (const note of this.notes) {
+      const id = note.id ?? note.note_id;
+      if (!id) continue;
+      const visibility = noteVisibilityLabel(note);
+      const row = document.createElement("article");
+      row.className = `note-item visibility-${visibility}`;
+      row.dataset.noteId = id;
+      const head = document.createElement("div");
+      head.className = "note-head";
+      const title = document.createElement("strong");
+      title.textContent = id;
+      const author = document.createElement("span");
+      author.className = "note-author";
+      author.textContent = note.author || "user";
+      const owner = document.createElement("span");
+      owner.className = "note-owner";
+      owner.textContent = note.owner || "shared";
+      const vis = document.createElement("span");
+      vis.className = `note-visibility ${visibility}`;
+      vis.textContent = visibility;
+      head.append(title, author, owner, vis);
+      row.append(head);
+      const text = document.createElement("div");
+      text.className = "note-text";
+      const rawText = typeof note.text === "string" ? note.text : "";
+      text.textContent = truncateText(rawText || "—", 500);
+      text.title = rawText;
+      row.append(text);
+      const meta = document.createElement("div");
+      meta.className = "note-meta meta";
+      const parts = [];
+      if (note.supersedes) parts.push(`supersedes: ${note.supersedes}`);
+      if (note.created_at) parts.push(`created: ${timeLabel(note.created_at) || note.created_at}`);
+      if (note.updated_at) parts.push(`updated: ${timeLabel(note.updated_at) || note.updated_at}`);
+      meta.textContent = parts.join(" · ") || "—";
+      row.append(meta);
+      const actions = document.createElement("div");
+      actions.className = "note-actions";
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "ghost small note-edit";
+      editBtn.textContent = "edit";
+      editBtn.addEventListener("click", () => this.startNoteEditor("edit", note));
+      const reviseBtn = document.createElement("button");
+      reviseBtn.type = "button";
+      reviseBtn.className = "ghost small note-revise";
+      reviseBtn.textContent = "revise";
+      reviseBtn.addEventListener("click", () => this.startNoteEditor("revise", note));
+      actions.append(editBtn, reviseBtn);
+      row.append(actions);
+      box.append(row);
+    }
+  }
+
+  startNoteEditor(mode, note) {
+    const editor = this.q("#note-editor");
+    if (!editor) return;
+    this.noteEditor = { mode, note };
+    editor.hidden = false;
+    const title = this.q("#note-editor-title");
+    if (title) title.textContent = `${mode === "revise" ? "Revise" : "Edit"} note ${note.id}`;
+    const text = this.q("#note-editor-text");
+    if (text) text.value = note.text ?? "";
+    const authorWrap = this.q("#note-editor-author-wrap");
+    if (authorWrap) authorWrap.hidden = mode !== "revise";
+    const author = this.q("#note-editor-author");
+    if (author) author.value = note.author || "user";
+  }
+
+  closeNoteEditor() {
+    this.noteEditor = null;
+    const editor = this.q("#note-editor");
+    if (editor) editor.hidden = true;
+  }
+
+  async saveNoteEditor() {
+    if (!this.current || !this.noteEditor) return;
+    const { mode, note } = this.noteEditor;
+    const text = this.q("#note-editor-text")?.value.trim() ?? "";
+    if (!text) {
+      this.showNotesError("Note: text обязателен");
+      return;
+    }
+    this.showNotesError("");
+    try {
+      if (mode === "revise") {
+        const author = this.q("#note-editor-author")?.value || note.author || "user";
+        await reviseSessionNote(this.current, note.id, {
+          text,
+          author,
+          owner: note.owner || null,
+        });
+      } else {
+        await updateSessionNote(this.current, note.id, {
+          text,
+          owner: note.owner || null,
+        });
+      }
+      this.closeNoteEditor();
+      await this.loadNotes(this.current);
+      this.context?.status?.(`note ${note.id} ${mode === "revise" ? "revised" : "updated"}`);
+    } catch (problem) {
+      this.showNotesError(noteErrorMessage(problem, "Note"));
+    }
+  }
+
+  async createNote() {
+    if (!this.current) return;
+    const text = this.q("#note-create-text")?.value.trim() ?? "";
+    if (!text) {
+      this.showNotesError("Note: text обязателен");
+      return;
+    }
+    const author = this.q("#note-create-author")?.value || "user";
+    const owner = this.q("#note-create-owner")?.value || "shared";
+    const supersedes = this.q("#note-create-supersedes")?.value.trim() || null;
+    this.showNotesError("");
+    try {
+      await createSessionNote(this.current, { text, author, owner, supersedes });
+      const form = this.q("#note-create-form");
+      form?.reset();
+      await this.loadNotes(this.current);
+      this.context?.status?.("note создана");
+    } catch (problem) {
+      this.showNotesError(noteErrorMessage(problem, "Создание note"));
+    }
   }
 
   userInputStepElement(step) {
@@ -4369,6 +4724,17 @@ export class AgentPanel extends Panel {
     if (type === "session.user_input") {
       if (data.session_id && data.session_id !== this.current) return;
       if (this.current) this.scheduleTurnsReload();
+      return;
+    }
+    if (
+      type === "session.note.created" ||
+      type === "session.note.updated" ||
+      type === "session.note.revised"
+    ) {
+      const sessionId = data.session_id ?? data.note?.session_id;
+      if (sessionId && sessionId !== this.current) return;
+      if (!this.current) return;
+      this.scheduleNotesReload();
       return;
     }
     if (

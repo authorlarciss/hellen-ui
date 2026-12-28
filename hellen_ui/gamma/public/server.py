@@ -112,7 +112,15 @@ def make_handler(app: UIApp) -> type[BaseHTTPRequestHandler]:
             self._dispatch_api("PUT", parsed, body=body, stream=False)
 
         def do_PATCH(self) -> None:  # noqa: N802
-            self._readonly()
+            parsed = urlsplit(self.path)
+            if not parsed.path.startswith("/api/v1/"):
+                self._readonly()
+                return
+            body = self._body()
+            if body is None:
+                self._json(400, {"error": {"code": "bad_request", "message": "json body required"}})
+                return
+            self._dispatch_api("PATCH", parsed, body=body, stream=False)
 
         def do_DELETE(self) -> None:  # noqa: N802
             self._readonly()

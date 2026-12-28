@@ -406,6 +406,22 @@ def test_line_and_range_summary_controls() -> None:
     assert "session.compaction.created" in api
     assert "compaction.created" in api
     assert "session.compaction_created" in api
+    assert "listSessionNotes" in api and "listSessionNotes" in panels
+    assert "createSessionNote" in api and "createSessionNote" in panels
+    assert "updateSessionNote" in api and "updateSessionNote" in panels
+    assert "reviseSessionNote" in api and "reviseSessionNote" in panels
+    assert "session.note.created" in api
+    assert "session.note.updated" in api
+    assert "session.note.revised" in api
+    assert "session-notes" in panels
+    assert "note-create-form" in panels
+    assert "note-editor" in panels
+    assert "note-item" in panels
+    assert "note-visibility" in panels
+    assert "scheduleNotesReload" in panels
+    assert "normalizeNotes" in panels
+    assert "noteVisibilityLabel" in panels
+    assert "noteErrorMessage" in panels
     assert "compaction-item" in read("style.css")
     assert "listSessionShellJobs" in api and "listSessionShellJobs" in panels
     assert "getSessionShellJobOutput" in api and "getSessionShellJobOutput" in panels

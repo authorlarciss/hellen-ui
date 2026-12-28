@@ -137,6 +137,61 @@ export async function listSessionInvocations(sessionId, status = null) {
   );
 }
 
+export async function listSessionNotes(
+  sessionId,
+  { owner = null, activeOnly = true } = {},
+) {
+  const params = new URLSearchParams();
+  if (owner) params.set("owner", owner);
+  params.set("active_only", activeOnly ? "1" : "0");
+  return request(
+    `/api/v1/sessions/${encodeURIComponent(sessionId)}/notes?${params.toString()}`,
+  );
+}
+
+export async function createSessionNote(
+  sessionId,
+  { text, author = "user", owner = null, supersedes = null } = {},
+) {
+  const body = { text, author };
+  if (owner) body.owner = owner;
+  if (supersedes) body.supersedes = supersedes;
+  return request(`/api/v1/sessions/${encodeURIComponent(sessionId)}/notes`, {
+    method: "POST",
+    body,
+  });
+}
+
+export async function updateSessionNote(
+  sessionId,
+  noteId,
+  { text, owner = null } = {},
+) {
+  const params = new URLSearchParams();
+  if (owner) params.set("owner", owner);
+  const suffix = params.toString();
+  return request(
+    `/api/v1/sessions/${encodeURIComponent(sessionId)}/notes/${encodeURIComponent(noteId)}${suffix ? `?${suffix}` : ""}`,
+    { method: "PATCH", body: { text } },
+  );
+}
+
+export async function reviseSessionNote(
+  sessionId,
+  noteId,
+  { text, author = null, owner = null } = {},
+) {
+  const params = new URLSearchParams();
+  if (owner) params.set("owner", owner);
+  const suffix = params.toString();
+  const body = { text };
+  if (author) body.author = author;
+  return request(
+    `/api/v1/sessions/${encodeURIComponent(sessionId)}/notes/${encodeURIComponent(noteId)}/revise${suffix ? `?${suffix}` : ""}`,
+    { method: "POST", body },
+  );
+}
+
 export async function listSessionCompactions(sessionId, owner = null) {
   const params = new URLSearchParams();
   if (owner) params.set("owner", owner);
@@ -521,6 +576,9 @@ export function subscribeRuntimeEvents(onEvent) {
     "session.compaction.created",
     "compaction.created",
     "session.compaction_created",
+    "session.note.created",
+    "session.note.updated",
+    "session.note.revised",
     "agent.created",
     "agent.status",
     "agent.result",

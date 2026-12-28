@@ -44,6 +44,9 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 b"event: session.compaction.created\n"
                 b'data: {"event_id":"evt-4","type":"session.compaction.created",'
                 b'"data":{"session_id":"s-1","compaction":{"id":"cmp-1","status":"active"}}}\n\n'
+                b"event: session.note.created\n"
+                b'data: {"event_id":"evt-5","type":"session.note.created",'
+                b'"data":{"session_id":"s-1","note":{"id":"note-1","text":"shared note"}}}\n\n'
             )
             self._stream(payload)
             return
@@ -280,6 +283,31 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 },
             )
             return
+        if path == "/api/v1/sessions/s-1/notes":
+            note = {
+                "id": "note-1",
+                "note_id": "note-1",
+                "session_id": "s-1",
+                "text": "shared note",
+                "author": "user",
+                "owner": "shared",
+                "participant_id": None,
+                "visibility": "shared",
+                "supersedes": None,
+                "created_at": "2026-12-26T00:00:00+00:00",
+                "updated_at": "2026-12-26T00:00:00+00:00",
+            }
+            self._json(
+                200,
+                {
+                    "session_id": "s-1",
+                    "notes": [note],
+                    "items": [note],
+                    "count": 1,
+                    "active_only": True,
+                },
+            )
+            return
         if path == "/api/v1/sessions/s-1/compactions":
             item = {
                 "id": "cmp-1",
@@ -510,6 +538,42 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 {"code": "shell_job_not_running", "message": "job is not running"},
             )
             return
+        if path == "/api/v1/sessions/s-1/notes":
+            text = str(body.get("text", "")).strip()
+            if not text:
+                self._json(400, {"code": "bad_request", "message": "text is required"})
+                return
+            note = {
+                "id": "note-2",
+                "note_id": "note-2",
+                "session_id": "s-1",
+                "text": text,
+                "author": body.get("author", "user"),
+                "owner": body.get("owner", "shared"),
+                "visibility": "participant"
+                if str(body.get("owner", "")).startswith("participant:")
+                else "shared",
+                "supersedes": body.get("supersedes"),
+                "created_at": "2026-12-26T00:00:01+00:00",
+                "updated_at": "2026-12-26T00:00:01+00:00",
+            }
+            self._json(201, {**note, "note": dict(note), "item": dict(note)})
+            return
+        if path == "/api/v1/sessions/s-1/notes/note-1/revise":
+            note = {
+                "id": "note-3",
+                "note_id": "note-3",
+                "session_id": "s-1",
+                "text": body.get("text"),
+                "author": body.get("author", "user"),
+                "owner": body.get("owner", "shared"),
+                "visibility": "shared",
+                "supersedes": "note-1",
+                "created_at": "2026-12-26T00:00:02+00:00",
+                "updated_at": "2026-12-26T00:00:02+00:00",
+            }
+            self._json(201, {**note, "note": dict(note), "item": dict(note)})
+            return
         if path == "/api/v1/sessions/s-1/compactions":
             if not str(body.get("text", "")).strip():
                 self._json(400, {"code": "bad_request", "message": "text is required"})
@@ -704,6 +768,28 @@ class FakeRuntime(BaseHTTPRequestHandler):
                     "frame_id": "sha256:test",
                 },
             )
+            return
+        self._json(404, {"code": "not_found", "message": "fake runtime"})
+
+    def do_PATCH(self) -> None:  # noqa: N802
+        FakeRuntime.auth.append(self.headers.get("Authorization"))
+        length = int(self.headers.get("Content-Length", "0"))
+        body = json.loads(self.rfile.read(length) or b"{}")
+        path = urlsplit(self.path).path
+        if path == "/api/v1/sessions/s-1/notes/note-1":
+            note = {
+                "id": "note-1",
+                "note_id": "note-1",
+                "session_id": "s-1",
+                "text": body.get("text"),
+                "author": "user",
+                "owner": "shared",
+                "visibility": "shared",
+                "supersedes": None,
+                "created_at": "2026-12-26T00:00:00+00:00",
+                "updated_at": "2026-12-26T00:00:03+00:00",
+            }
+            self._json(200, {**note, "note": dict(note), "item": dict(note)})
             return
         self._json(404, {"code": "not_found", "message": "fake runtime"})
 
@@ -1004,6 +1090,7 @@ def test_runtime_stream_and_events_proxy(ui: Any) -> None:
     assert b"event: session.user_input.queued" in events_body
     assert b"event: session.participant.invocation.queued" in events_body
     assert b"event: session.compaction.created" in events_body
+    assert b"event: session.note.created" in events_body
 
 
 def test_roles_line_and_range_summaries(ui: Any) -> None:
@@ -1261,6 +1348,45 @@ def test_shell_jobs_proxy(ui: Any) -> None:
     status, _, body = post(port, "/api/v1/sessions/s-1/shell-jobs/job-2/kill", {})
     assert status == 409
     assert json.loads(body)["code"] == "shell_job_not_running"
+
+
+def test_notes_proxy(ui: Any) -> None:
+    server, _ = ui
+    port = server.server_address[1]
+
+    status, _, body = get(port, "/api/v1/sessions/s-1/notes?owner=shared&active_only=1")
+    assert status == 200
+    notes = json.loads(body)["notes"]
+    assert notes[0]["id"] == "note-1"
+    assert notes[0]["author"] == "user"
+    assert notes[0]["visibility"] == "shared"
+
+    status, _, body = post(
+        port,
+        "/api/v1/sessions/s-1/notes",
+        {"text": "new note", "author": "agent", "owner": "shared"},
+    )
+    assert status == 201
+    assert json.loads(body)["note"]["author"] == "agent"
+
+    request = Request(
+        f"http://127.0.0.1:{port}/api/v1/sessions/s-1/notes/note-1?owner=shared",
+        data=json.dumps({"text": "edited"}).encode(),
+        headers={"Content-Type": "application/json", "X-Hellen-Api": "1"},
+        method="PATCH",
+    )
+    with urlopen(request, timeout=5) as response:
+        assert response.status == 200
+        updated = json.load(response)
+    assert updated["text"] == "edited"
+
+    status, _, body = post(
+        port,
+        "/api/v1/sessions/s-1/notes/note-1/revise",
+        {"text": "revised", "author": "agent", "owner": "shared"},
+    )
+    assert status == 201
+    assert json.loads(body)["supersedes"] == "note-1"
 
 
 def test_readonly_and_unknown(ui: Any) -> None:
