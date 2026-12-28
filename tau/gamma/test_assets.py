@@ -93,12 +93,24 @@ def test_prototype_shell_matrix() -> None:
     assert "params-closed" not in panels and "params-closed" not in css
     assert "chat-body" not in css and "chat-body" not in panels
 
-    # не-agent режимы: session-panel/composer скрыты, header и main на col2+col3
-    assert "body:not(.agent-mode) .mode-header { grid-area: 1 / 2 / 2 / 4; }" in css
-    assert "body:not(.agent-mode) .main { grid-area: 2 / 2 / 4 / 4; }" in css
-    assert "body:not(.agent-mode) .session-panel," in css
+    # все режимы сохраняют grid rail | main | session-panel; скрывается только composer
     assert "body:not(.agent-mode) .composer-wrap { display: none; }" in css
+    assert "body:not(.agent-mode) .session-panel," not in css
+    assert "body:not(.agent-mode) .mode-header { grid-area: 1 / 2 / 2 / 4; }" not in css
+    assert "body:not(.agent-mode) .main { grid-area: 2 / 2 / 4 / 4; }" not in css
+    assert "body.archive-mode .mode-only.archive-only" in css
+    assert "body.editor-mode .mode-only.editor-only" in css
+    assert "body:not(.agent-mode) .params > .params-section:not(.mode-only)" in css
     assert 'document.body.classList.toggle("agent-mode", mode === "agent")' in app
+    assert 'document.body.classList.toggle("archive-mode", mode === "archive")' in app
+    assert 'document.body.classList.toggle("editor-mode", mode === "editor")' in app
+    assert 'document.body.classList.toggle("settings-mode", mode === "settings")' in app
+    assert 'id="archive-context-section"' in panels
+    assert 'id="archive-context"' in panels
+    assert 'id="editor-context-section"' in panels
+    assert 'id="editor-context"' in panels
+    assert 'id="settings-context-section"' in panels
+    assert "renderContextPanel" in panels
 
     # заголовок чата — динамический title вкладки режима
     assert "renderHead" in panels and "#agent-mode-label" in panels
@@ -121,7 +133,7 @@ def test_prototype_shell_matrix() -> None:
     assert "panelRoot" in panels
     assert 'document.querySelector("#session-body")' in panels
     assert "session: {" in app
-    assert "body:not(.agent-mode) .session-panel," in css
+    assert "body.archive-mode .mode-only.archive-only" in css
 
 
 def test_no_fake_window_chrome() -> None:

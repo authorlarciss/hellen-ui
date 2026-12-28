@@ -1233,27 +1233,28 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .toast[data-tone="bad"] { background: var(--bad-soft); border-color: var(--bad-line); color: #ffd9d6; }
 .toast[data-tone="ok"] { border-color: var(--good-line); }
 
-/* ── Non-agent modes: без колонки параметров и composer ─────────────── */
+/* ── All modes: rail | main | session-panel, mode-specific params ───── */
 
-body:not(.agent-mode) .mode-header { grid-area: 1 / 2 / 2 / 4; }
-body:not(.agent-mode) .main { grid-area: 2 / 2 / 4 / 4; }
-body:not(.agent-mode) .session-panel,
 body:not(.agent-mode) .composer-wrap { display: none; }
+.mode-only { display: none !important; }
+body.archive-mode .mode-only.archive-only,
+body.editor-mode .mode-only.editor-only,
+body.settings-mode .mode-only.settings-only { display: flex !important; }
+body:not(.agent-mode) .params > .params-section:not(.mode-only),
+body:not(.agent-mode) .params > .approval { display: none !important; }
+.archive-context-empty { margin: 0; }
 
 /* ── Узкие окна: прячем рейл, но не колонку параметров ──────────────── */
 
 @media (max-width: 760px) {
   .app { grid-template-columns: minmax(0, 1fr) var(--params-w); }
   .brandcell { display: none; }
-  .mode-header { grid-area: 1 / 1 / 2 / 3; }
+  .mode-header { grid-area: 1 / 1 / 2 / 2; }
   .rail { display: none; }
   .settings-cell { display: none; }
   .main { grid-area: 2 / 1 / 4 / 2; }
-  .session-panel { grid-area: 1 / 2 / 4 / 4; }
-  body:not(.agent-mode) .main { grid-area: 2 / 1 / 4 / 3; }
-  body:not(.agent-mode) .mode-header { grid-area: 1 / 1 / 2 / 3; }
+  .session-panel { grid-area: 1 / 2 / 4 / 3; }
   .thread, .composer-wrap { padding-left: 16px; padding-right: 16px; }
-  body:not(.agent-mode) .thread { padding-right: 16px; }
   .field-grid, .setup-grid { grid-template-columns: 1fr; }
   .archive-body.has-inspector { grid-template-columns: 1fr; }
   .inspector { position: static; }

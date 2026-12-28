@@ -782,6 +782,8 @@ export class ArchivePanel extends Panel {
     super({ id: "archive", title: "Архив" });
     this.state = { kind: "", text: "", limit: 50, offset: 0 };
     this.selected = null;
+    this.selectedDetail = null;
+    this.total = null;
     this.dirty = false;
     this.railRoot = null;
     this.scheduleReload = debounce(() => {
@@ -894,7 +896,9 @@ export class ArchivePanel extends Panel {
 
     try {
       const payload = await listEntities(this.state);
+      this.total = Number(payload.total) || 0;
       this.root.querySelector("#archive-total").textContent = `всего: ${payload.total}`;
+      this.renderContextPanel();
       const cards = payload.entities ?? [];
       if (cards.length === 0) {
         const empty = document.createElement("p");
@@ -910,7 +914,49 @@ export class ArchivePanel extends Panel {
       error.hidden = false;
       error.textContent = problem.message ?? String(problem);
       this.context?.status?.(`Ошибка Агоры: ${problem.message ?? problem}`);
+      this.renderContextPanel();
     }
+  }
+
+  renderContextPanel() {
+    const box = document.querySelector("#archive-context");
+    if (!box) return;
+    const total = document.querySelector("#archive-context-total");
+    if (total) total.textContent = this.total === null ? "—" : String(this.total);
+    const row = (name, value) => {
+      const div = document.createElement("div");
+      div.className = "param-row";
+      const dt = document.createElement("dt");
+      dt.textContent = name;
+      const dd = document.createElement("dd");
+      dd.textContent = value;
+      div.append(dt, dd);
+      return div;
+    };
+    const dl = document.createElement("dl");
+    dl.className = "param-rows";
+    dl.append(
+      row("Вид", this.state.kind || "все"),
+      row("Текст", this.state.text || "—"),
+      row("Лимит", String(this.state.limit)),
+      row("Найдено", this.total === null ? "—" : String(this.total)),
+    );
+    const selected = this.selected;
+    if (!selected) {
+      dl.append(row("Выбран", "—"));
+    } else {
+      dl.append(row("Выбран", `${entityKindLabel(selected.kind)} · ${selected.id}`));
+      if (this.selectedDetail) {
+        dl.append(
+          row("address", String(this.selectedDetail.address ?? "—")),
+          row("readonly", String(Boolean(this.selectedDetail.readonly))),
+          row("rev", String(this.selectedDetail.rev ?? "—")),
+        );
+      } else {
+        dl.append(row("Детали", "загружаются…"));
+      }
+    }
+    box.replaceChildren(dl);
   }
 
   card(entity) {
@@ -951,6 +997,8 @@ export class ArchivePanel extends Panel {
 
   closeDetail() {
     this.selected = null;
+    this.selectedDetail = null;
+    this.renderContextPanel();
     const detail = this.root?.querySelector("#archive-detail");
     const body = this.root?.querySelector("#archive-body");
     if (detail) {
@@ -965,6 +1013,8 @@ export class ArchivePanel extends Panel {
 
   async select(entity) {
     this.selected = entity;
+    this.selectedDetail = null;
+    this.renderContextPanel();
     const body = this.root.querySelector("#archive-body");
     for (const card of this.root.querySelectorAll(".archive-card")) {
       card.setAttribute("aria-selected", String(card.dataset.entityId === entity.id));
@@ -1005,6 +1055,8 @@ export class ArchivePanel extends Panel {
     try {
       const full = await getEntity(entity.id);
       if (this.selected?.id !== entity.id) return;
+      this.selectedDetail = full;
+      this.renderContextPanel();
       const list = document.createElement("dl");
       list.append(this.row("address", full.address));
       list.append(this.row("readonly", String(full.readonly)));
@@ -1018,6 +1070,7 @@ export class ArchivePanel extends Panel {
       error.className = "error";
       error.textContent = problem.message ?? String(problem);
       detail.append(error);
+      this.renderContextPanel();
     }
   }
 
@@ -1140,6 +1193,35 @@ export class AgentPanel extends Panel {
     if (!this.panelRoot) return;
     this.panelRoot.innerHTML = `
       <div id="agent-params" class="params">
+        <section class="params-section mode-only archive-only" id="archive-context-section">
+          <div class="params-head">
+            <h3>Архив</h3>
+            <span id="archive-context-total" class="pill">—</span>
+          </div>
+          <div id="archive-context"></div>
+          <p class="hint left archive-context-empty">Параметры поиска и выбранный объект.</p>
+        </section>
+        <section class="params-section mode-only editor-only" id="editor-context-section">
+          <div class="params-head">
+            <h3>Редактор</h3>
+            <span class="pill">placeholder</span>
+          </div>
+          <div id="editor-context">
+            <p class="muted">Workspace не выбран. Файлы и заметки коллекций появятся после подключения редактора.</p>
+            <dl class="param-rows">
+              <div class="param-row"><dt>Режим</dt><dd>editor</dd></div>
+              <div class="param-row"><dt>Файл</dt><dd>не открыт</dd></div>
+              <div class="param-row"><dt>Workspace</dt><dd>не выбран</dd></div>
+              <div class="param-row"><dt>Статус</dt><dd>placeholder</dd></div>
+            </dl>
+          </div>
+        </section>
+        <section class="params-section mode-only settings-only" id="settings-context-section">
+          <div class="params-head">
+            <h3>Настройки</h3>
+          </div>
+          <p class="muted">Настройки открыты в основной области.</p>
+        </section>
         <section id="agent-approval" class="approval" hidden>
           <div class="approval-head">
             <span class="approval-icon" aria-hidden="true">!</span>

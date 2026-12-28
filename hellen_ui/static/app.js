@@ -78,9 +78,12 @@ function setMode(mode) {
     const rail = document.getElementById(id);
     if (rail) rail.hidden = name !== mode;
   }
-  /* В не-agent режимах колонка параметров и composer скрыты, а main
-     и шапка занимают col2+col3 (см. body:not(.agent-mode) в style.css). */
+  /* Правая колонка параметров остаётся видимой во всех режимах;
+     mode-specific секции переключаются классами body (см. style.css). */
   document.body.classList.toggle("agent-mode", mode === "agent");
+  document.body.classList.toggle("archive-mode", mode === "archive");
+  document.body.classList.toggle("editor-mode", mode === "editor");
+  document.body.classList.toggle("settings-mode", mode === "settings");
   for (const button of document.querySelectorAll("[data-mode]")) {
     const active = button.dataset.mode === mode;
     button.classList.toggle("active", active);
@@ -117,6 +120,7 @@ const context = {
     setMode("agent");
     agentPanel.setSession(entity);
   },
+  archivePanel,
   onRolesChanged: () => {
     void agentPanel.refreshRoles();
   },
