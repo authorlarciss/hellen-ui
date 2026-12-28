@@ -74,6 +74,68 @@ export async function getEntity(id) {
   return request(`/api/v1/entities/${encodeURIComponent(id)}`);
 }
 
+export async function listArchives({
+  owner = "",
+  status = "",
+  favorite = "",
+  title = "",
+  sort_by = "updated_at",
+  order = "desc",
+  limit = 20,
+  offset = 0,
+  includeDeleted = false,
+} = {}) {
+  const params = new URLSearchParams();
+  if (owner) params.set("owner", owner);
+  if (status) params.set("status", status);
+  if (favorite !== "" && favorite !== null && favorite !== undefined) {
+    params.set("favorite", String(favorite));
+  }
+  if (title) params.set("title", title);
+  if (sort_by) params.set("sort_by", sort_by);
+  if (order) params.set("order", order);
+  params.set("limit", String(limit));
+  params.set("offset", String(offset));
+  if (includeDeleted) params.set("include_deleted", "true");
+  return request(`/api/v1/archives?${params.toString()}`);
+}
+
+export async function getArchive(archiveId) {
+  return request(`/api/v1/archives/${encodeURIComponent(archiveId)}`);
+}
+
+export async function createArchive(archive) {
+  return request("/api/v1/archives", { method: "POST", body: archive });
+}
+
+export async function updateArchive(archiveId, archive) {
+  return request(`/api/v1/archives/${encodeURIComponent(archiveId)}`, {
+    method: "PATCH",
+    body: archive,
+  });
+}
+
+export async function deleteArchive(archiveId, expectedRev) {
+  return request(`/api/v1/archives/${encodeURIComponent(archiveId)}`, {
+    method: "DELETE",
+    body: { expected_rev: expectedRev },
+  });
+}
+
+export async function restoreArchive(archiveId, expectedRev) {
+  return request(`/api/v1/archives/${encodeURIComponent(archiveId)}/restore`, {
+    method: "POST",
+    body: { expected_rev: expectedRev },
+  });
+}
+
+export async function updateArchiveStats(archiveId, stats) {
+  return request(`/api/v1/archives/${encodeURIComponent(archiveId)}/stats`, {
+    method: "PATCH",
+    body: stats,
+  });
+}
+
 export async function getCapabilities() {
   return request("/api/v1/capabilities");
 }

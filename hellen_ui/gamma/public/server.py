@@ -123,7 +123,14 @@ def make_handler(app: UIApp) -> type[BaseHTTPRequestHandler]:
             self._dispatch_api("PATCH", parsed, body=body, stream=False)
 
         def do_DELETE(self) -> None:  # noqa: N802
-            self._readonly()
+            parsed = urlsplit(self.path)
+            if not parsed.path.startswith("/api/v1/"):
+                self._readonly()
+                return
+            body = self._body()
+            if body is None:
+                body = b"{}"
+            self._dispatch_api("DELETE", parsed, body=body, stream=False)
 
         def _readonly(self) -> None:
             self._json(

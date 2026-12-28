@@ -7,12 +7,15 @@ import {
   cancelSessionInbox,
   createAgentRangeSummary,
   createAgentSession,
+  createArchive,
   createSessionCompaction,
   createSessionNote,
   createRole,
   debounce,
+  deleteArchive,
   denyAgentApproval,
   getAgentApproval,
+  getArchive,
   getAgentLine,
   getAgentSession,
   getAgentSteps,
@@ -26,6 +29,7 @@ import {
   listAgentRoles,
   listAgentSessions,
   listAgents,
+  listArchives,
   listEntities,
   listSessionCompactions,
   listSessionInbox,
@@ -34,9 +38,12 @@ import {
   listSessionParticipants,
   listSessionShellJobs,
   queueSessionInbox,
+  restoreArchive,
   reviseSessionNote,
   setAgentLineTip,
   streamAgentMessage,
+  updateArchive,
+  updateArchiveStats,
   updateModelSettings,
   updateRole,
   updateSessionNote,
@@ -626,6 +633,54 @@ export function noteErrorMessage(problem, action = "Note") {
   return `${action}: ${problem?.message ?? problem}`;
 }
 
+export function normalizeArchives(input) {
+  const nested =
+    input?.archive ??
+    input?.card ??
+    (input && typeof input === "object" && (input.archive_id || input.id) ? input : null);
+  const raw = Array.isArray(input)
+    ? input
+    : nested
+      ? [nested]
+      : input?.archives ?? input?.items ?? input?.cards ?? [];
+  const map = new Map();
+  for (const item of Array.isArray(raw) ? raw : Object.values(raw ?? {})) {
+    if (!item || typeof item !== "object") continue;
+    const id = item.archive_id ?? item.id;
+    if (!id) continue;
+    map.set(String(id), {
+      ...(map.get(String(id)) ?? {}),
+      ...item,
+      archive_id: String(id),
+      id: String(id),
+      primary_type_id: String(item.primary_type_id ?? item.type_id ?? item.type ?? ""),
+    });
+  }
+  return [...map.values()];
+}
+
+export function archiveErrorMessage(problem, action = "Архив") {
+  const status = problem?.status;
+  const code = problem?.code;
+  if (status === 403 || code === "forbidden") return `${action}: нет прав (403)`;
+  if (status === 404 || code === "archive_not_found") return `${action}: не найдено (404)`;
+  if (status === 409 || code === "archive_conflict" || code === "archive_exists") {
+    return `${action}: конфликт rev/архива (409)`;
+  }
+  if (status === 400 || code === "bad_request") return `${action}: ошибка валидации (400)`;
+  if (status === 503 || code === "archives_unavailable") return `${action}: недоступно (503)`;
+  return `${action}: ${problem?.message ?? problem}`;
+}
+
+export function formatBytes(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0) return "—";
+  if (number < 1024) return `${number} B`;
+  if (number < 1024 * 1024) return `${(number / 1024).toFixed(1)} KiB`;
+  if (number < 1024 * 1024 * 1024) return `${(number / (1024 * 1024)).toFixed(1)} MiB`;
+  return `${(number / (1024 * 1024 * 1024)).toFixed(1)} GiB`;
+}
+
 export function capabilityLabel(item) {
   if (item == null) return "";
   if (typeof item === "string") return item;
@@ -784,6 +839,22 @@ export class ArchivePanel extends Panel {
     this.selected = null;
     this.selectedDetail = null;
     this.total = null;
+    this.archiveCatalog = [];
+    this.archiveCatalogSeq = 0;
+    this.archiveCatalogAvailable = true;
+    this.archiveCatalogTotal = 0;
+    this.archiveCatalogCount = 0;
+    this.archiveCatalogState = {
+      owner: "",
+      status: "",
+      favorite: "",
+      title: "",
+      sort_by: "updated_at",
+      order: "desc",
+      limit: 20,
+      offset: 0,
+    };
+    this.selectedArchive = null;
     this.dirty = false;
     this.railRoot = null;
     this.scheduleReload = debounce(() => {
@@ -804,6 +875,142 @@ export class ArchivePanel extends Panel {
         <span id="archive-total" class="pill">всего: —</span>
       </div>
       <div id="archive-error" class="error" hidden></div>
+      <section id="archive-catalog-section" class="archive-catalog-section">
+        <div class="archive-catalog-head">
+          <div>
+            <h3>Каталог архивов</h3>
+            <p class="muted">Карточки архивов, CAS-правка, удаление и восстановление.</p>
+          </div>
+          <span id="archive-catalog-total" class="pill">—</span>
+        </div>
+        <div id="archive-catalog-error" class="error" hidden></div>
+        <form id="archive-catalog-filters" class="archive-catalog-filters">
+          <label class="field">Owner
+            <input id="archive-catalog-owner" autocomplete="off" placeholder="owner">
+          </label>
+          <label class="field">Status
+            <select id="archive-catalog-status">
+              <option value="">active/archived</option>
+              <option value="active">active</option>
+              <option value="archived">archived</option>
+              <option value="deleted">deleted</option>
+              <option value="active,archived">active,archived</option>
+            </select>
+          </label>
+          <label class="field">Favorite
+            <select id="archive-catalog-favorite">
+              <option value="">любой</option>
+              <option value="true">true</option>
+              <option value="false">false</option>
+            </select>
+          </label>
+          <label class="field">Title
+            <input id="archive-catalog-title" autocomplete="off" placeholder="поиск по title">
+          </label>
+          <label class="field">Sort
+            <select id="archive-catalog-sort">
+              <option value="updated_at">updated_at</option>
+              <option value="created_at">created_at</option>
+              <option value="title">title</option>
+              <option value="archive_id">archive_id</option>
+              <option value="owner">owner</option>
+              <option value="status">status</option>
+              <option value="object_count">object_count</option>
+              <option value="storage_bytes">storage_bytes</option>
+            </select>
+          </label>
+          <label class="field">Order
+            <select id="archive-catalog-order">
+              <option value="desc">desc</option>
+              <option value="asc">asc</option>
+            </select>
+          </label>
+          <label class="field">Limit
+            <input id="archive-catalog-limit" type="number" min="1" max="200" value="20">
+          </label>
+          <div class="rail-actions archive-catalog-actions">
+            <button type="submit" id="archive-catalog-apply" class="primary small">Применить</button>
+            <button type="button" id="archive-catalog-refresh" class="ghost small">Обновить</button>
+          </div>
+        </form>
+        <div class="archive-catalog-pagination">
+          <button type="button" id="archive-catalog-prev" class="ghost small">← Назад</button>
+          <span id="archive-catalog-page" class="meta">—</span>
+          <button type="button" id="archive-catalog-next" class="ghost small">Далее →</button>
+        </div>
+        <div id="archive-catalog-list" class="archive-catalog-list"></div>
+        <details id="archive-catalog-create-wrap" class="archive-catalog-create">
+          <summary>Новый архив</summary>
+          <form id="archive-catalog-create-form" class="field-grid">
+            <label class="field">Archive ID
+              <input id="archive-create-id" autocomplete="off" required>
+            </label>
+            <label class="field">Title
+              <input id="archive-create-title" autocomplete="off" required>
+            </label>
+            <label class="field">Type
+              <input id="archive-create-type" autocomplete="off" value="hellen.session" required>
+            </label>
+            <label class="field">Owner
+              <input id="archive-create-owner" autocomplete="off">
+            </label>
+            <label class="field">Tags
+              <input id="archive-create-tags" autocomplete="off" placeholder="через запятую">
+            </label>
+            <label class="checkbox"><input id="archive-create-favorite" type="checkbox"> Favorite</label>
+            <div class="setup-actions">
+              <button type="submit" id="archive-create-save" class="primary small">Создать</button>
+            </div>
+          </form>
+        </details>
+        <div id="archive-catalog-editor" class="archive-catalog-editor" hidden>
+          <div class="archive-editor-head">
+            <strong id="archive-editor-title"></strong>
+            <span id="archive-editor-rev" class="meta"></span>
+          </div>
+          <div id="archive-editor-error" class="error" hidden></div>
+          <form id="archive-edit-form" class="field-grid">
+            <label class="field">Title
+              <input id="archive-edit-title" autocomplete="off">
+            </label>
+            <label class="field">Owner
+              <input id="archive-edit-owner" autocomplete="off">
+            </label>
+            <label class="field">Tags
+              <input id="archive-edit-tags" autocomplete="off" placeholder="через запятую">
+            </label>
+            <label class="field">Status
+              <select id="archive-edit-status">
+                <option value="active">active</option>
+                <option value="archived">archived</option>
+                <option value="deleted">deleted</option>
+              </select>
+            </label>
+            <label class="checkbox"><input id="archive-edit-favorite" type="checkbox"> Favorite</label>
+            <div class="setup-actions">
+              <button type="submit" id="archive-edit-save" class="primary small">Сохранить</button>
+            </div>
+          </form>
+          <div class="setup-actions">
+            <button type="button" id="archive-delete" class="ghost small">Удалить</button>
+            <button type="button" id="archive-restore" class="ghost small" hidden>Восстановить</button>
+          </div>
+          <details class="archive-stats-wrap">
+            <summary>Stats</summary>
+            <form id="archive-stats-form" class="field-grid">
+              <label class="field">Object count
+                <input id="archive-stats-object-count" type="number" min="0" step="1">
+              </label>
+              <label class="field">Storage bytes
+                <input id="archive-stats-storage-bytes" type="number" min="0" step="1">
+              </label>
+              <div class="setup-actions">
+                <button type="submit" id="archive-stats-save" class="ghost small">Сохранить stats</button>
+              </div>
+            </form>
+          </details>
+        </div>
+      </section>
       <div id="archive-body" class="archive-body">
         <div id="archive-list" class="cards" aria-live="polite"></div>
         <aside id="archive-detail" class="inspector" aria-label="Детали объекта" hidden></aside>
@@ -815,6 +1022,49 @@ export class ArchivePanel extends Panel {
     this.state.text = url.get("text") || "";
     this.state.limit = Number(url.get("limit")) || 50;
     this.syncRailValues();
+    this.syncArchiveCatalogFilters();
+    this.bindArchiveCatalogEvents();
+    this.renderArchiveCatalog();
+    this.renderContextPanel();
+  }
+
+  bindArchiveCatalogEvents() {
+    this.root.querySelector("#archive-catalog-filters")?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      this.applyArchiveCatalogFilters();
+    });
+    this.root.querySelector("#archive-catalog-refresh")?.addEventListener("click", () => {
+      void this.loadArchiveCatalog();
+    });
+    this.root.querySelector("#archive-catalog-prev")?.addEventListener("click", () => {
+      const limit = Number(this.archiveCatalogState.limit) || 20;
+      this.archiveCatalogState.offset = Math.max(0, this.archiveCatalogState.offset - limit);
+      void this.loadArchiveCatalog();
+    });
+    this.root.querySelector("#archive-catalog-next")?.addEventListener("click", () => {
+      const limit = Number(this.archiveCatalogState.limit) || 20;
+      if (this.archiveCatalogState.offset + limit >= this.archiveCatalogTotal) return;
+      this.archiveCatalogState.offset += limit;
+      void this.loadArchiveCatalog();
+    });
+    this.root.querySelector("#archive-catalog-create-form")?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void this.createArchiveFromForm();
+    });
+    this.root.querySelector("#archive-edit-form")?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void this.saveArchiveEdit();
+    });
+    this.root.querySelector("#archive-delete")?.addEventListener("click", () => {
+      void this.deleteSelectedArchive();
+    });
+    this.root.querySelector("#archive-restore")?.addEventListener("click", () => {
+      void this.restoreSelectedArchive();
+    });
+    this.root.querySelector("#archive-stats-form")?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void this.saveArchiveStats();
+    });
   }
 
   renderRail() {
@@ -889,6 +1139,7 @@ export class ArchivePanel extends Panel {
   }
 
   async load() {
+    void this.loadArchiveCatalog();
     const error = this.root.querySelector("#archive-error");
     const list = this.root.querySelector("#archive-list");
     error.hidden = true;
@@ -918,11 +1169,393 @@ export class ArchivePanel extends Panel {
     }
   }
 
+  syncArchiveCatalogFilters() {
+    if (!this.root) return;
+    const state = this.archiveCatalogState;
+    const set = (selector, value) => {
+      const el = this.root.querySelector(selector);
+      if (el) el.value = String(value ?? "");
+    };
+    set("#archive-catalog-owner", state.owner);
+    set("#archive-catalog-status", state.status);
+    set("#archive-catalog-favorite", state.favorite);
+    set("#archive-catalog-title", state.title);
+    set("#archive-catalog-sort", state.sort_by);
+    set("#archive-catalog-order", state.order);
+    set("#archive-catalog-limit", state.limit);
+  }
+
+  applyArchiveCatalogFilters() {
+    const val = (selector) => this.root?.querySelector(selector)?.value.trim() ?? "";
+    this.archiveCatalogState = {
+      ...this.archiveCatalogState,
+      owner: val("#archive-catalog-owner"),
+      status: val("#archive-catalog-status"),
+      favorite: val("#archive-catalog-favorite"),
+      title: val("#archive-catalog-title"),
+      sort_by: val("#archive-catalog-sort") || "updated_at",
+      order: val("#archive-catalog-order") || "desc",
+      limit: Math.max(1, Number(val("#archive-catalog-limit")) || 20),
+      offset: 0,
+    };
+    void this.loadArchiveCatalog();
+  }
+
+  showArchiveCatalogError(message) {
+    const error = this.root?.querySelector("#archive-catalog-error");
+    if (!error) return;
+    error.hidden = message === "";
+    error.textContent = message;
+  }
+
+  async loadArchiveCatalog() {
+    const seq = ++this.archiveCatalogSeq;
+    this.showArchiveCatalogError("");
+    try {
+      const payload = await listArchives(this.archiveCatalogState);
+      if (seq !== this.archiveCatalogSeq) return;
+      this.archiveCatalog = normalizeArchives(payload);
+      this.archiveCatalogTotal = Number(payload.total ?? this.archiveCatalog.length) || 0;
+      this.archiveCatalogCount = Number(payload.count ?? this.archiveCatalog.length) || 0;
+      this.archiveCatalogAvailable = true;
+      this.renderArchiveCatalog();
+      this.renderContextPanel();
+    } catch (problem) {
+      if (seq !== this.archiveCatalogSeq) return;
+      this.archiveCatalog = [];
+      if (problem?.status === 404 || problem?.status === 503) {
+        this.archiveCatalogAvailable = false;
+        this.showArchiveCatalogError("");
+      } else {
+        this.showArchiveCatalogError(archiveErrorMessage(problem, "Каталог архивов"));
+      }
+      this.renderArchiveCatalog();
+    }
+  }
+
+  renderArchiveCatalog() {
+    const section = this.root?.querySelector("#archive-catalog-section");
+    if (!section) return;
+    const total = this.root.querySelector("#archive-catalog-total");
+    if (total) total.textContent = this.archiveCatalogAvailable ? String(this.archiveCatalogTotal) : "—";
+    const filters = this.root.querySelector("#archive-catalog-filters");
+    if (filters) filters.hidden = !this.archiveCatalogAvailable;
+    const pagination = this.root.querySelector(".archive-catalog-pagination");
+    if (pagination) pagination.hidden = !this.archiveCatalogAvailable;
+    const createWrap = this.root.querySelector("#archive-catalog-create-wrap");
+    if (createWrap) createWrap.hidden = !this.archiveCatalogAvailable;
+    const list = this.root.querySelector("#archive-catalog-list");
+    if (!list) return;
+    list.replaceChildren();
+    if (!this.archiveCatalogAvailable) {
+      this.renderArchiveCatalogEditor();
+      const note = document.createElement("p");
+      note.className = "muted";
+      note.textContent = "Каталог архивов недоступен в этом runtime.";
+      list.append(note);
+      return;
+    }
+    if (this.archiveCatalog.length === 0) {
+      const note = document.createElement("p");
+      note.className = "muted";
+      note.textContent = "Архивов не найдено.";
+      list.append(note);
+    }
+    for (const archive of this.archiveCatalog) {
+      list.append(this.archiveCatalogCard(archive));
+    }
+    const page = this.root.querySelector("#archive-catalog-page");
+    if (page) {
+      const start = this.archiveCatalog.length ? this.archiveCatalogState.offset + 1 : 0;
+      const end = this.archiveCatalogState.offset + this.archiveCatalog.length;
+      page.textContent = `${start}–${end} из ${this.archiveCatalogTotal}`;
+    }
+    const prev = this.root.querySelector("#archive-catalog-prev");
+    if (prev) prev.disabled = this.archiveCatalogState.offset <= 0;
+    const next = this.root.querySelector("#archive-catalog-next");
+    if (next) {
+      next.disabled =
+        this.archiveCatalogState.offset + (Number(this.archiveCatalogState.limit) || 20) >=
+        this.archiveCatalogTotal;
+    }
+    this.renderArchiveCatalogEditor();
+  }
+
+  archiveCatalogCard(archive) {
+    const id = archive.archive_id ?? archive.id;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "archive-catalog-card";
+    button.dataset.archiveId = id;
+    button.setAttribute("aria-selected", String(this.selectedArchive?.archive_id === id));
+    const head = document.createElement("div");
+    head.className = "archive-catalog-card-head";
+    const title = document.createElement("strong");
+    title.className = "title";
+    title.textContent = archive.title || id;
+    const favorite = document.createElement("span");
+    favorite.className = "archive-favorite";
+    favorite.textContent = archive.favorite ? "★" : "☆";
+    head.append(title, favorite);
+    const type = document.createElement("div");
+    type.className = "kind";
+    type.textContent = archive.primary_type_id || archive.type_id || "—";
+    const status = document.createElement("span");
+    status.className = `archive-status status-${archive.status || "active"}`;
+    status.textContent = archive.status || "active";
+    const owner = document.createElement("span");
+    owner.className = "meta";
+    owner.textContent = `owner: ${archive.owner || "—"}`;
+    const tags = document.createElement("div");
+    tags.className = "chip-row archive-tags";
+    const tagList = Array.isArray(archive.tags) ? archive.tags : [];
+    if (tagList.length === 0) {
+      const none = document.createElement("span");
+      none.className = "meta";
+      none.textContent = "tags: —";
+      tags.append(none);
+    } else {
+      for (const tag of tagList) {
+        const chip = document.createElement("span");
+        chip.className = "chip";
+        chip.textContent = String(tag);
+        tags.append(chip);
+      }
+    }
+    const stats = document.createElement("div");
+    stats.className = "meta";
+    stats.textContent = `объектов: ${archive.object_count ?? 0} · ${formatBytes(archive.storage_bytes)} · updated: ${timeLabel(archive.updated_at) || archive.updated_at || "—"}`;
+    const rev = document.createElement("div");
+    rev.className = "meta";
+    rev.textContent = `rev: ${archive.rev ?? "—"} · id: ${id}`;
+    button.append(head, type, status, owner, tags, stats, rev);
+    button.addEventListener("click", () => {
+      void this.selectArchive(archive);
+    });
+    return button;
+  }
+
+  renderArchiveCatalogEditor() {
+    const box = this.root?.querySelector("#archive-catalog-editor");
+    if (!box) return;
+    if (!this.archiveCatalogAvailable || !this.selectedArchive) {
+      box.hidden = true;
+      return;
+    }
+    const archive = this.selectedArchive;
+    box.hidden = false;
+    const set = (selector, value) => {
+      const el = this.root.querySelector(selector);
+      if (el) el.value = String(value ?? "");
+    };
+    const title = this.root.querySelector("#archive-editor-title");
+    if (title) title.textContent = archive.title || archive.archive_id;
+    const rev = this.root.querySelector("#archive-editor-rev");
+    if (rev) rev.textContent = `rev: ${archive.rev ?? "—"}`;
+    set("#archive-edit-title", archive.title ?? "");
+    set("#archive-edit-owner", archive.owner ?? "");
+    set(
+      "#archive-edit-tags",
+      Array.isArray(archive.tags) ? archive.tags.join(", ") : "",
+    );
+    set("#archive-edit-status", archive.status || "active");
+    const favorite = this.root.querySelector("#archive-edit-favorite");
+    if (favorite) favorite.checked = Boolean(archive.favorite);
+    set("#archive-stats-object-count", archive.object_count ?? 0);
+    set("#archive-stats-storage-bytes", archive.storage_bytes ?? 0);
+    const restore = this.root.querySelector("#archive-restore");
+    if (restore) restore.hidden = archive.status !== "deleted";
+    const remove = this.root.querySelector("#archive-delete");
+    if (remove) remove.hidden = archive.status === "deleted";
+  }
+
+  showArchiveEditorError(message) {
+    const error = this.root?.querySelector("#archive-editor-error");
+    if (!error) return;
+    error.hidden = message === "";
+    error.textContent = message;
+  }
+
+  async selectArchive(archive) {
+    this.selectedArchive = archive;
+    this.renderArchiveCatalog();
+    this.renderArchiveCatalogEditor();
+    this.renderContextPanel();
+    const id = archive.archive_id ?? archive.id;
+    try {
+      const full = await getArchive(id);
+      if (this.selectedArchive?.archive_id !== id) return;
+      this.selectedArchive = normalizeArchives(full)[0] ?? full;
+      this.renderArchiveCatalogEditor();
+      this.renderContextPanel();
+    } catch (problem) {
+      if (problem?.status === 404 || problem?.status === 503) {
+        this.showArchiveCatalogError(archiveErrorMessage(problem, "Карточка архива"));
+      } else {
+        this.showArchiveEditorError(archiveErrorMessage(problem, "Карточка архива"));
+      }
+    }
+  }
+
+  parseArchiveTags(raw) {
+    return String(raw ?? "")
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+
+  requireArchiveRev(archive = this.selectedArchive) {
+    const rev = Number(archive?.rev);
+    if (!Number.isInteger(rev) || rev < 0) {
+      this.showArchiveEditorError("Archive: expected_rev недоступен");
+      return null;
+    }
+    return rev;
+  }
+
+  async createArchiveFromForm() {
+    const value = (selector) => this.root?.querySelector(selector)?.value.trim() ?? "";
+    const archiveId = value("#archive-create-id");
+    const title = value("#archive-create-title");
+    const primaryType = value("#archive-create-type");
+    if (!archiveId || !title || !primaryType) {
+      this.showArchiveCatalogError("Archive: archive_id, title и primary_type_id обязательны");
+      return;
+    }
+    const payload = {
+      archive_id: archiveId,
+      title,
+      primary_type_id: primaryType,
+      tags: this.parseArchiveTags(value("#archive-create-tags")),
+      favorite: Boolean(this.root.querySelector("#archive-create-favorite")?.checked),
+      status: "active",
+    };
+    const owner = value("#archive-create-owner");
+    if (owner) payload.owner = owner;
+    this.showArchiveCatalogError("");
+    try {
+      const created = await createArchive(payload);
+      this.selectedArchive = normalizeArchives(created)[0] ?? created;
+      this.root.querySelector("#archive-catalog-create-form")?.reset();
+      await this.loadArchiveCatalog();
+      this.renderArchiveCatalogEditor();
+      this.renderContextPanel();
+      this.context?.status?.(`архив ${archiveId} создан`);
+    } catch (problem) {
+      this.showArchiveCatalogError(archiveErrorMessage(problem, "Создание архива"));
+      if (problem?.status === 409) await this.loadArchiveCatalog();
+    }
+  }
+
+  async saveArchiveEdit() {
+    const archive = this.selectedArchive;
+    if (!archive) return;
+    const rev = this.requireArchiveRev(archive);
+    if (rev === null) return;
+    const value = (selector) => this.root?.querySelector(selector)?.value.trim() ?? "";
+    const title = value("#archive-edit-title");
+    if (!title) {
+      this.showArchiveEditorError("Archive: title обязателен");
+      return;
+    }
+    this.showArchiveEditorError("");
+    try {
+      const updated = await updateArchive(archive.archive_id, {
+        expected_rev: rev,
+        title,
+        owner: value("#archive-edit-owner"),
+        tags: this.parseArchiveTags(value("#archive-edit-tags")),
+        status: value("#archive-edit-status") || "active",
+        favorite: Boolean(this.root.querySelector("#archive-edit-favorite")?.checked),
+      });
+      this.selectedArchive = normalizeArchives(updated)[0] ?? updated;
+      await this.loadArchiveCatalog();
+      this.renderArchiveCatalogEditor();
+      this.renderContextPanel();
+      this.context?.status?.(`архив ${archive.archive_id} обновлён`);
+    } catch (problem) {
+      this.showArchiveEditorError(archiveErrorMessage(problem, "Обновление архива"));
+      if (problem?.status === 409) await this.loadArchiveCatalog();
+    }
+  }
+
+  async deleteSelectedArchive() {
+    const archive = this.selectedArchive;
+    if (!archive) return;
+    const rev = this.requireArchiveRev(archive);
+    if (rev === null) return;
+    this.showArchiveEditorError("");
+    try {
+      const deleted = await deleteArchive(archive.archive_id, rev);
+      this.selectedArchive = normalizeArchives(deleted)[0] ?? deleted;
+      await this.loadArchiveCatalog();
+      this.renderArchiveCatalogEditor();
+      this.renderContextPanel();
+      this.context?.status?.(`архив ${archive.archive_id} удалён`);
+    } catch (problem) {
+      this.showArchiveEditorError(archiveErrorMessage(problem, "Удаление архива"));
+      if (problem?.status === 409) await this.loadArchiveCatalog();
+    }
+  }
+
+  async restoreSelectedArchive() {
+    const archive = this.selectedArchive;
+    if (!archive) return;
+    const rev = this.requireArchiveRev(archive);
+    if (rev === null) return;
+    this.showArchiveEditorError("");
+    try {
+      const restored = await restoreArchive(archive.archive_id, rev);
+      this.selectedArchive = normalizeArchives(restored)[0] ?? restored;
+      await this.loadArchiveCatalog();
+      this.renderArchiveCatalogEditor();
+      this.renderContextPanel();
+      this.context?.status?.(`архив ${archive.archive_id} восстановлен`);
+    } catch (problem) {
+      this.showArchiveEditorError(archiveErrorMessage(problem, "Восстановление архива"));
+      if (problem?.status === 409) await this.loadArchiveCatalog();
+    }
+  }
+
+  async saveArchiveStats() {
+    const archive = this.selectedArchive;
+    if (!archive) return;
+    const rev = this.requireArchiveRev(archive);
+    if (rev === null) return;
+    const countRaw = this.root?.querySelector("#archive-stats-object-count")?.value ?? "";
+    const bytesRaw = this.root?.querySelector("#archive-stats-storage-bytes")?.value ?? "";
+    const objectCount = Number(countRaw);
+    const storageBytes = Number(bytesRaw);
+    if (!Number.isInteger(objectCount) || objectCount < 0 || !Number.isInteger(storageBytes) || storageBytes < 0) {
+      this.showArchiveEditorError("Archive stats: нужны неотрицательные целые");
+      return;
+    }
+    this.showArchiveEditorError("");
+    try {
+      const updated = await updateArchiveStats(archive.archive_id, {
+        expected_rev: rev,
+        object_count: objectCount,
+        storage_bytes: storageBytes,
+      });
+      this.selectedArchive = normalizeArchives(updated)[0] ?? updated;
+      await this.loadArchiveCatalog();
+      this.renderArchiveCatalogEditor();
+      this.renderContextPanel();
+      this.context?.status?.(`stats архива ${archive.archive_id} обновлены`);
+    } catch (problem) {
+      this.showArchiveEditorError(archiveErrorMessage(problem, "Stats архива"));
+      if (problem?.status === 409) await this.loadArchiveCatalog();
+    }
+  }
+
   renderContextPanel() {
     const box = document.querySelector("#archive-context");
     if (!box) return;
     const total = document.querySelector("#archive-context-total");
-    if (total) total.textContent = this.total === null ? "—" : String(this.total);
+    const contextTotal = this.archiveCatalogAvailable
+      ? this.archiveCatalogTotal
+      : this.total;
+    if (total) total.textContent = contextTotal === null ? "—" : String(contextTotal);
     const row = (name, value) => {
       const div = document.createElement("div");
       div.className = "param-row";
@@ -935,25 +1568,43 @@ export class ArchivePanel extends Panel {
     };
     const dl = document.createElement("dl");
     dl.className = "param-rows";
-    dl.append(
-      row("Вид", this.state.kind || "все"),
-      row("Текст", this.state.text || "—"),
-      row("Лимит", String(this.state.limit)),
-      row("Найдено", this.total === null ? "—" : String(this.total)),
-    );
-    const selected = this.selected;
-    if (!selected) {
-      dl.append(row("Выбран", "—"));
+    if (this.selectedArchive) {
+      const archive = this.selectedArchive;
+      const tags = Array.isArray(archive.tags) ? archive.tags.join(", ") : "";
+      dl.append(
+        row("Архив", archive.title || archive.archive_id),
+        row("ID", archive.archive_id),
+        row("Тип", archive.primary_type_id || archive.type_id || "—"),
+        row("Статус", archive.status || "—"),
+        row("Owner", archive.owner || "—"),
+        row("Tags", tags || "—"),
+        row("Favorite", archive.favorite ? "да" : "нет"),
+        row("Объектов", String(archive.object_count ?? "—")),
+        row("Хранилище", formatBytes(archive.storage_bytes)),
+        row("Updated", String(archive.updated_at ?? "—")),
+        row("Rev", String(archive.rev ?? "—")),
+      );
     } else {
-      dl.append(row("Выбран", `${entityKindLabel(selected.kind)} · ${selected.id}`));
-      if (this.selectedDetail) {
-        dl.append(
-          row("address", String(this.selectedDetail.address ?? "—")),
-          row("readonly", String(Boolean(this.selectedDetail.readonly))),
-          row("rev", String(this.selectedDetail.rev ?? "—")),
-        );
+      dl.append(
+        row("Вид", this.state.kind || "все"),
+        row("Текст", this.state.text || "—"),
+        row("Лимит", String(this.state.limit)),
+        row("Найдено", this.total === null ? "—" : String(this.total)),
+      );
+      const selected = this.selected;
+      if (!selected) {
+        dl.append(row("Выбран", "—"));
       } else {
-        dl.append(row("Детали", "загружаются…"));
+        dl.append(row("Выбран", `${entityKindLabel(selected.kind)} · ${selected.id}`));
+        if (this.selectedDetail) {
+          dl.append(
+            row("address", String(this.selectedDetail.address ?? "—")),
+            row("readonly", String(Boolean(this.selectedDetail.readonly))),
+            row("rev", String(this.selectedDetail.rev ?? "—")),
+          );
+        } else {
+          dl.append(row("Детали", "загружаются…"));
+        }
       }
     }
     box.replaceChildren(dl);
@@ -1014,6 +1665,9 @@ export class ArchivePanel extends Panel {
   async select(entity) {
     this.selected = entity;
     this.selectedDetail = null;
+    this.selectedArchive = null;
+    this.renderArchiveCatalog();
+    this.renderArchiveCatalogEditor();
     this.renderContextPanel();
     const body = this.root.querySelector("#archive-body");
     for (const card of this.root.querySelectorAll(".archive-card")) {

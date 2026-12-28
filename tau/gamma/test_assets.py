@@ -575,5 +575,25 @@ def test_stage_a_shell_wiring() -> None:
     assert "archive-filters" in panels
     assert "archive-detail" in panels
     assert "archive-card" in panels
+    api_js = read("api.js")
+    assert "listArchives" in api_js and "listArchives" in panels
+    assert "getArchive" in api_js and "getArchive" in panels
+    assert "createArchive" in api_js and "createArchive" in panels
+    assert "updateArchive" in api_js and "updateArchive" in panels
+    assert "deleteArchive" in api_js and "deleteArchive" in panels
+    assert "restoreArchive" in api_js and "restoreArchive" in panels
+    assert "updateArchiveStats" in api_js and "updateArchiveStats" in panels
+    assert "archive-catalog-section" in panels
+    assert "archive-catalog-card" in panels
+    assert "archive-catalog-filters" in panels
+    assert "archive-catalog-editor" in panels
+    assert "archive-edit-form" in panels
+    assert "archive-delete" in panels and "archive-restore" in panels
+    assert "archive-stats-form" in panels
+    assert "expected_rev" in panels
+    assert "normalizeArchives" in panels
+    assert "archiveErrorMessage" in panels
+    assert "formatBytes" in panels
+    assert "archive-catalog-card" in read("style.css")
     assert "applyFilters" in panels
     assert "replaceState" in panels

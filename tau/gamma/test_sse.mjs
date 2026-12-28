@@ -8,17 +8,21 @@ import {
   approveAgentApproval,
   blobUrl,
   cancelSessionInbox,
+  createArchive,
   createRole,
   createSessionCompaction,
   createSessionNote,
+  deleteArchive,
   debounce,
   denyAgentApproval,
   getAgentApproval,
+  getArchive,
   getModelSettings,
   getSessionShellJobOutput,
   killSessionShellJob,
   listAgentApprovals,
   listAgents,
+  listArchives,
   listSessionCompactions,
   listSessionInbox,
   listSessionInvocations,
@@ -28,9 +32,12 @@ import {
   mapStreamEvent,
   reviseSessionNote,
   queueSessionInbox,
+  restoreArchive,
   normalizeRuntimeEvent,
   streamAgentMessage,
   subscribeRuntimeEvents,
+  updateArchive,
+  updateArchiveStats,
   updateModelSettings,
   updateSessionNote,
   uploadBlob,
@@ -56,6 +63,9 @@ import {
   invocationPath,
   invocationStatusLabel,
   isSessionKind,
+  archiveErrorMessage,
+  formatBytes,
+  normalizeArchives,
   normalizeCompactions,
   normalizeDescriptionSource,
   normalizeInvocations,
@@ -1259,6 +1269,90 @@ test("notes API client lists, creates, updates and revises", async () => {
     assert.equal(calls[3].url, "/api/v1/sessions/s1/notes/note-1/revise?owner=shared");
     assert.equal(calls[3].options.method, "POST");
     assert.equal(JSON.parse(calls[3].options.body).author, "user");
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+
+test("archive catalog helpers normalize cards and errors", () => {
+  const cards = normalizeArchives({
+    archives: [
+      {
+        archive_id: "arc-1",
+        title: "Alpha",
+        primary_type_id: "hellen.session",
+        status: "active",
+        owner: "alice",
+        tags: ["a"],
+        favorite: true,
+        object_count: 3,
+        storage_bytes: 2048,
+        updated_at: "2026-01-01T00:00:00Z",
+        rev: 2,
+      },
+      { archive_id: "arc-1", title: "Alpha 2", rev: 3 },
+      { card: { archive_id: "arc-2", title: "Beta", type_id: "acme.notes" } },
+    ],
+  });
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].title, "Alpha 2");
+  assert.equal(cards[0].rev, 3);
+  const wrapped = normalizeArchives({ card: { archive_id: "arc-2", title: "Beta", type_id: "acme.notes" } });
+  assert.equal(wrapped[0].primary_type_id, "acme.notes");
+  assert.match(archiveErrorMessage({ status: 409 }, "Архив"), /409/);
+  assert.match(archiveErrorMessage({ status: 404 }, "Архив"), /404/);
+  assert.match(archiveErrorMessage({ status: 403 }, "Архив"), /403/);
+  assert.equal(formatBytes(1024), "1.0 KiB");
+  assert.equal(formatBytes(10), "10 B");
+});
+
+test("archives API client list/get/create/update/delete/restore/stats", async () => {
+  const previousFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, options });
+    return new Response(JSON.stringify({ archive_id: "arc-1", rev: 1 }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  try {
+    await listArchives({
+      owner: "alice",
+      status: "archived",
+      favorite: "true",
+      title: "alpha",
+      sort_by: "title",
+      order: "asc",
+      limit: 10,
+      offset: 20,
+    });
+    await getArchive("arc-1");
+    await createArchive({ archive_id: "arc-1", title: "Alpha", primary_type_id: "hellen.session" });
+    await updateArchive("arc-1", { expected_rev: 1, title: "New" });
+    await deleteArchive("arc-1", 2);
+    await restoreArchive("arc-1", 3);
+    await updateArchiveStats("arc-1", { expected_rev: 4, object_count: 5 });
+    assert.equal(
+      calls[0].url,
+      "/api/v1/archives?owner=alice&status=archived&favorite=true&title=alpha&sort_by=title&order=asc&limit=10&offset=20",
+    );
+    assert.equal(calls[1].url, "/api/v1/archives/arc-1");
+    assert.equal(calls[2].url, "/api/v1/archives");
+    assert.equal(calls[2].options.method, "POST");
+    assert.equal(calls[3].url, "/api/v1/archives/arc-1");
+    assert.equal(calls[3].options.method, "PATCH");
+    assert.equal(JSON.parse(calls[3].options.body).expected_rev, 1);
+    assert.equal(calls[4].url, "/api/v1/archives/arc-1");
+    assert.equal(calls[4].options.method, "DELETE");
+    assert.equal(JSON.parse(calls[4].options.body).expected_rev, 2);
+    assert.equal(calls[5].url, "/api/v1/archives/arc-1/restore");
+    assert.equal(calls[5].options.method, "POST");
+    assert.equal(JSON.parse(calls[5].options.body).expected_rev, 3);
+    assert.equal(calls[6].url, "/api/v1/archives/arc-1/stats");
+    assert.equal(calls[6].options.method, "PATCH");
+    assert.equal(JSON.parse(calls[6].options.body).object_count, 5);
   } finally {
     globalThis.fetch = previousFetch;
   }

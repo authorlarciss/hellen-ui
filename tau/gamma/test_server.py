@@ -146,6 +146,55 @@ class FakeRuntime(BaseHTTPRequestHandler):
         if path.startswith("/api/v1/blobs/"):
             self._bytes(200, b"fake-png", "image/png")
             return
+        if path == "/api/v1/archives":
+            card = {
+                "archive_id": "arc-1",
+                "id": "arc-1",
+                "title": "Alpha archive",
+                "primary_type_id": "hellen.session",
+                "type_id": "hellen.session",
+                "status": "active",
+                "owner": "alice",
+                "tags": ["work", "notes"],
+                "favorite": True,
+                "object_count": 3,
+                "storage_bytes": 2048,
+                "updated_at": "2026-12-26T00:00:00+00:00",
+                "rev": 2,
+            }
+            self._json(
+                200,
+                {
+                    "archives": [card],
+                    "items": [card],
+                    "cards": [card],
+                    "count": 1,
+                    "total": 1,
+                    "limit": 20,
+                    "offset": 0,
+                },
+            )
+            return
+        if path == "/api/v1/archives/arc-1":
+            self._json(
+                200,
+                {
+                    "archive_id": "arc-1",
+                    "id": "arc-1",
+                    "title": "Alpha archive",
+                    "primary_type_id": "hellen.session",
+                    "type_id": "hellen.session",
+                    "status": "active",
+                    "owner": "alice",
+                    "tags": ["work", "notes"],
+                    "favorite": True,
+                    "object_count": 3,
+                    "storage_bytes": 2048,
+                    "updated_at": "2026-12-26T00:00:00+00:00",
+                    "rev": 2,
+                },
+            )
+            return
         if path == "/api/v1/entities/s-1":
             self._json(
                 200,
@@ -526,6 +575,45 @@ class FakeRuntime(BaseHTTPRequestHandler):
             )
             self._stream(payload)
             return
+        if path == "/api/v1/archives":
+            archive_id = str(body.get("archive_id", "")).strip()
+            if not archive_id:
+                self._json(400, {"code": "bad_request", "message": "archive_id is required"})
+                return
+            card = {
+                "archive_id": archive_id,
+                "id": archive_id,
+                "title": body.get("title", ""),
+                "primary_type_id": body.get("primary_type_id", ""),
+                "type_id": body.get("primary_type_id", ""),
+                "status": body.get("status", "active"),
+                "owner": body.get("owner"),
+                "tags": body.get("tags", []),
+                "favorite": bool(body.get("favorite")),
+                "object_count": 0,
+                "storage_bytes": 0,
+                "updated_at": "2026-12-26T00:00:01+00:00",
+                "rev": 1,
+            }
+            self._json(201, {**card, "card": dict(card), "archive": dict(card)})
+            return
+        if path == "/api/v1/archives/arc-1/restore":
+            card = {
+                "archive_id": "arc-1",
+                "id": "arc-1",
+                "title": "Alpha archive",
+                "primary_type_id": "hellen.session",
+                "status": "active",
+                "owner": "alice",
+                "tags": ["work", "notes"],
+                "favorite": True,
+                "object_count": 3,
+                "storage_bytes": 2048,
+                "updated_at": "2026-12-26T00:00:02+00:00",
+                "rev": 4,
+            }
+            self._json(200, {**card, "card": dict(card), "archive": dict(card)})
+            return
         if path == "/api/v1/entities":
             self._json(405, {"code": "readonly", "message": "archive readonly"})
             return
@@ -776,6 +864,43 @@ class FakeRuntime(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0"))
         body = json.loads(self.rfile.read(length) or b"{}")
         path = urlsplit(self.path).path
+        if path == "/api/v1/archives/arc-1":
+            if body.get("expected_rev") != 2:
+                self._json(409, {"code": "archive_conflict", "message": "rev conflict"})
+                return
+            card = {
+                "archive_id": "arc-1",
+                "id": "arc-1",
+                "title": body.get("title", "Alpha archive"),
+                "primary_type_id": body.get("primary_type_id", "hellen.session"),
+                "status": body.get("status", "active"),
+                "owner": body.get("owner", "alice"),
+                "tags": body.get("tags", []),
+                "favorite": bool(body.get("favorite")),
+                "object_count": 3,
+                "storage_bytes": 2048,
+                "updated_at": "2026-12-26T00:00:03+00:00",
+                "rev": 3,
+            }
+            self._json(200, {**card, "card": dict(card), "archive": dict(card)})
+            return
+        if path == "/api/v1/archives/arc-1/stats":
+            card = {
+                "archive_id": "arc-1",
+                "id": "arc-1",
+                "title": "Alpha archive",
+                "primary_type_id": "hellen.session",
+                "status": "active",
+                "owner": "alice",
+                "tags": ["work", "notes"],
+                "favorite": True,
+                "object_count": body.get("object_count", 0),
+                "storage_bytes": body.get("storage_bytes", 0),
+                "updated_at": "2026-12-26T00:00:04+00:00",
+                "rev": 4,
+            }
+            self._json(200, {**card, "card": dict(card), "archive": dict(card)})
+            return
         if path == "/api/v1/sessions/s-1/notes/note-1":
             note = {
                 "id": "note-1",
@@ -790,6 +915,33 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 "updated_at": "2026-12-26T00:00:03+00:00",
             }
             self._json(200, {**note, "note": dict(note), "item": dict(note)})
+            return
+        self._json(404, {"code": "not_found", "message": "fake runtime"})
+
+    def do_DELETE(self) -> None:  # noqa: N802
+        FakeRuntime.auth.append(self.headers.get("Authorization"))
+        length = int(self.headers.get("Content-Length", "0"))
+        body = json.loads(self.rfile.read(length) or b"{}")
+        path = urlsplit(self.path).path
+        if path == "/api/v1/archives/arc-1":
+            if body.get("expected_rev") != 3:
+                self._json(409, {"code": "archive_conflict", "message": "rev conflict"})
+                return
+            card = {
+                "archive_id": "arc-1",
+                "id": "arc-1",
+                "title": "Alpha archive",
+                "primary_type_id": "hellen.session",
+                "status": "deleted",
+                "owner": "alice",
+                "tags": ["work", "notes"],
+                "favorite": True,
+                "object_count": 3,
+                "storage_bytes": 2048,
+                "updated_at": "2026-12-26T00:00:05+00:00",
+                "rev": 4,
+            }
+            self._json(200, {**card, "card": dict(card), "archive": dict(card)})
             return
         self._json(404, {"code": "not_found", "message": "fake runtime"})
 
@@ -1348,6 +1500,85 @@ def test_shell_jobs_proxy(ui: Any) -> None:
     status, _, body = post(port, "/api/v1/sessions/s-1/shell-jobs/job-2/kill", {})
     assert status == 409
     assert json.loads(body)["code"] == "shell_job_not_running"
+
+
+def test_archives_catalog_proxy(ui: Any) -> None:
+    server, _ = ui
+    port = server.server_address[1]
+
+    status, _, body = get(
+        port,
+        "/api/v1/archives?owner=alice&status=active&favorite=true&title=Alpha&sort_by=title&order=asc&limit=20&offset=0",
+    )
+    assert status == 200
+    archives = json.loads(body)["archives"]
+    assert archives[0]["archive_id"] == "arc-1"
+    assert archives[0]["title"] == "Alpha archive"
+    assert archives[0]["type_id"] == "hellen.session"
+    assert archives[0]["favorite"] is True
+    assert archives[0]["object_count"] == 3
+    assert archives[0]["storage_bytes"] == 2048
+
+    status, _, body = get(port, "/api/v1/archives/arc-1")
+    assert status == 200
+    assert json.loads(body)["rev"] == 2
+
+    status, _, body = post(
+        port,
+        "/api/v1/archives",
+        {
+            "archive_id": "arc-2",
+            "title": "Beta",
+            "primary_type_id": "acme.notes",
+            "owner": "bob",
+            "tags": ["x"],
+        },
+    )
+    assert status == 201
+    assert json.loads(body)["archive_id"] == "arc-2"
+
+    request = Request(
+        f"http://127.0.0.1:{port}/api/v1/archives/arc-1",
+        data=json.dumps({"expected_rev": 2, "title": "Renamed"}).encode(),
+        headers={"Content-Type": "application/json", "X-Hellen-Api": "1"},
+        method="PATCH",
+    )
+    with urlopen(request, timeout=5) as response:
+        assert response.status == 200
+        updated = json.load(response)
+    assert updated["title"] == "Renamed"
+    assert updated["rev"] == 3
+
+    request = Request(
+        f"http://127.0.0.1:{port}/api/v1/archives/arc-1/stats",
+        data=json.dumps({"expected_rev": 3, "object_count": 7, "storage_bytes": 4096}).encode(),
+        headers={"Content-Type": "application/json", "X-Hellen-Api": "1"},
+        method="PATCH",
+    )
+    with urlopen(request, timeout=5) as response:
+        assert response.status == 200
+        stats = json.load(response)
+    assert stats["object_count"] == 7
+    assert stats["storage_bytes"] == 4096
+
+    request = Request(
+        f"http://127.0.0.1:{port}/api/v1/archives/arc-1",
+        data=json.dumps({"expected_rev": 3}).encode(),
+        headers={"Content-Type": "application/json", "X-Hellen-Api": "1"},
+        method="DELETE",
+    )
+    with urlopen(request, timeout=5) as response:
+        assert response.status == 200
+        deleted = json.load(response)
+    assert deleted["status"] == "deleted"
+
+    status, _, body = post(
+        port,
+        "/api/v1/archives/arc-1/restore",
+        {"expected_rev": 4},
+    )
+    assert status == 200
+    assert json.loads(body)["status"] == "active"
 
 
 def test_notes_proxy(ui: Any) -> None:
