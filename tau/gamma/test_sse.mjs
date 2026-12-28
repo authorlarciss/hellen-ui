@@ -210,6 +210,19 @@ test("subscribeRuntimeEvents unwraps runtime envelopes and closes", () => {
       type: "session.note.created",
       data: { session_id: "s1", note: { id: "note-1", text: "hello" } },
     });
+    for (const type of [
+      "archive.card.created",
+      "archive.card.updated",
+      "archive.card.deleted",
+      "archive.card.restored",
+      "archive.card.stats_updated",
+    ]) {
+      source.emit(type, {
+        event_id: `evt-${type}`,
+        type,
+        data: { archive_id: "arc-1" },
+      });
+    }
 
     assert.deepEqual(
       received.map((event) => event.type),
@@ -223,6 +236,11 @@ test("subscribeRuntimeEvents unwraps runtime envelopes and closes", () => {
         "session.participant.invocation.queued",
         "session.compaction.created",
         "session.note.created",
+        "archive.card.created",
+        "archive.card.updated",
+        "archive.card.deleted",
+        "archive.card.restored",
+        "archive.card.stats_updated",
       ],
     );
     assert.equal(received[0].data.approval_id, "a1");

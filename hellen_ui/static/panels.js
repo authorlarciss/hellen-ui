@@ -860,6 +860,9 @@ export class ArchivePanel extends Panel {
     this.scheduleReload = debounce(() => {
       if (this.root && !this.root.hidden) void this.load();
     }, 250);
+    this.scheduleArchiveCatalogReload = debounce(() => {
+      if (this.root && !this.root.hidden) void this.reloadArchiveCatalogAndSelection();
+    }, 250);
   }
 
   async mount(root, context) {
@@ -1120,6 +1123,15 @@ export class ArchivePanel extends Panel {
       this.dirty = true;
       this.scheduleReload();
     }
+    if (
+      event?.type === "archive.card.created" ||
+      event?.type === "archive.card.updated" ||
+      event?.type === "archive.card.deleted" ||
+      event?.type === "archive.card.restored" ||
+      event?.type === "archive.card.stats_updated"
+    ) {
+      this.scheduleArchiveCatalogReload();
+    }
   }
 
   applyFilters() {
@@ -1206,6 +1218,31 @@ export class ArchivePanel extends Panel {
     if (!error) return;
     error.hidden = message === "";
     error.textContent = message;
+  }
+
+  async reloadArchiveCatalogAndSelection() {
+    const selected = this.selectedArchive;
+    const selectedId = selected?.archive_id ?? selected?.id ?? null;
+    await this.loadArchiveCatalog();
+    if (!selectedId || !this.archiveCatalogAvailable) return;
+    const current = this.selectedArchive;
+    if ((current?.archive_id ?? current?.id) !== selectedId) return;
+    try {
+      const full = await getArchive(selectedId);
+      const latest = this.selectedArchive;
+      if ((latest?.archive_id ?? latest?.id) !== selectedId) return;
+      this.selectedArchive = normalizeArchives(full)[0] ?? full;
+      this.renderArchiveCatalogEditor();
+      this.renderContextPanel();
+    } catch (problem) {
+      if (problem?.status === 404) {
+        this.selectedArchive = null;
+        this.renderArchiveCatalogEditor();
+        this.renderContextPanel();
+      } else if (problem?.status !== 503) {
+        this.showArchiveEditorError(archiveErrorMessage(problem, "Обновление карточки"));
+      }
+    }
   }
 
   async loadArchiveCatalog() {

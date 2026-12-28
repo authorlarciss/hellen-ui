@@ -595,5 +595,12 @@ def test_stage_a_shell_wiring() -> None:
     assert "archiveErrorMessage" in panels
     assert "formatBytes" in panels
     assert "archive-catalog-card" in read("style.css")
+    assert "archive.card.created" in api_js
+    assert "archive.card.updated" in api_js
+    assert "archive.card.deleted" in api_js
+    assert "archive.card.restored" in api_js
+    assert "archive.card.stats_updated" in api_js
+    assert "scheduleArchiveCatalogReload" in panels
+    assert "reloadArchiveCatalogAndSelection" in panels
     assert "applyFilters" in panels
     assert "replaceState" in panels

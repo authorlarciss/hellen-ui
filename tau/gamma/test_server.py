@@ -47,6 +47,9 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 b"event: session.note.created\n"
                 b'data: {"event_id":"evt-5","type":"session.note.created",'
                 b'"data":{"session_id":"s-1","note":{"id":"note-1","text":"shared note"}}}\n\n'
+                b"event: archive.card.updated\n"
+                b'data: {"event_id":"evt-6","type":"archive.card.updated",'
+                b'"data":{"archive_id":"arc-1","title":"Alpha archive"}}\n\n'
             )
             self._stream(payload)
             return
@@ -1243,6 +1246,7 @@ def test_runtime_stream_and_events_proxy(ui: Any) -> None:
     assert b"event: session.participant.invocation.queued" in events_body
     assert b"event: session.compaction.created" in events_body
     assert b"event: session.note.created" in events_body
+    assert b"event: archive.card.updated" in events_body
 
 
 def test_roles_line_and_range_summaries(ui: Any) -> None:
