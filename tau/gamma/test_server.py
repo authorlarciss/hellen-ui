@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
 
 import pytest
@@ -72,6 +72,46 @@ class FakeRuntime(BaseHTTPRequestHandler):
                             },
                         }
                     ]
+                },
+            )
+            return
+        if path == "/api/v1/sessions/s-1/workspace":
+            query = parse_qs(urlsplit(self.path).query)
+            requested = (query.get("path") or ["."])[0] or "."
+            entries = [
+                {"name": "notes.txt", "type": "file", "size": 12, "readable": True},
+                {"name": "subdir", "type": "dir", "size": None, "readable": True},
+                {"name": "escape.txt", "type": "symlink", "size": None, "readable": False},
+            ]
+            self._json(
+                200,
+                {
+                    "session_id": "s-1",
+                    "root": "/work",
+                    "path": requested,
+                    "entries": entries if requested == "." else [entries[0]],
+                    "count": len(entries) if requested == "." else 1,
+                },
+            )
+            return
+        if path == "/api/v1/sessions/s-1/workspace/file":
+            query = parse_qs(urlsplit(self.path).query)
+            requested = (query.get("path") or [""])[0]
+            if not requested:
+                self._json(
+                    400, {"code": "invalid_path", "message": "path query parameter is required"}
+                )
+                return
+            self._json(
+                200,
+                {
+                    "session_id": "s-1",
+                    "root": "/work",
+                    "path": requested,
+                    "size": len("Hello\nмир\n".encode()),
+                    "encoding": "utf-8",
+                    "content": "Hello\nмир\n",
+                    "text": "Hello\nмир\n",
                 },
             )
             return
@@ -1740,6 +1780,38 @@ def test_notes_proxy(ui: Any) -> None:
     )
     assert status == 201
     assert json.loads(body)["supersedes"] == "note-1"
+
+
+def test_workspace_proxy(ui: Any) -> None:
+    server, _ = ui
+    port = server.server_address[1]
+
+    status, _, body = get(port, "/api/v1/sessions/s-1/workspace")
+    assert status == 200
+    listed = json.loads(body)
+    assert listed["session_id"] == "s-1"
+    assert listed["root"] == "/work"
+    assert listed["path"] == "."
+    assert listed["entries"][0]["name"] == "notes.txt"
+    assert listed["entries"][2]["type"] == "symlink"
+    assert listed["entries"][2]["readable"] is False
+
+    status, _, body = get(port, "/api/v1/sessions/s-1/workspace?path=subdir")
+    assert status == 200
+    sub = json.loads(body)
+    assert sub["path"] == "subdir"
+    assert [entry["name"] for entry in sub["entries"]] == ["notes.txt"]
+
+    status, _, body = get(
+        port,
+        "/api/v1/sessions/s-1/workspace/file?path=notes.txt",
+    )
+    assert status == 200
+    file_payload = json.loads(body)
+    assert file_payload["path"] == "notes.txt"
+    assert file_payload["encoding"] == "utf-8"
+    assert file_payload["content"] == "Hello\nмир\n"
+    assert file_payload["text"] == "Hello\nмир\n"
 
 
 def test_readonly_and_unknown(ui: Any) -> None:

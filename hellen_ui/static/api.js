@@ -70,6 +70,23 @@ export async function listEntities(options = {}) {
   return request(`/api/v1/entities?${archiveParams(options).toString()}`);
 }
 
+export async function listWorkspace(sessionId, path = "") {
+  const params = new URLSearchParams();
+  if (path) params.set("path", path);
+  const suffix = params.toString();
+  return request(
+    `/api/v1/sessions/${encodeURIComponent(sessionId)}/workspace${suffix ? `?${suffix}` : ""}`,
+  );
+}
+
+export async function readWorkspaceFile(sessionId, path) {
+  const params = new URLSearchParams();
+  params.set("path", String(path ?? ""));
+  return request(
+    `/api/v1/sessions/${encodeURIComponent(sessionId)}/workspace/file?${params.toString()}`,
+  );
+}
+
 export async function getEntity(id) {
   return request(`/api/v1/entities/${encodeURIComponent(id)}`);
 }

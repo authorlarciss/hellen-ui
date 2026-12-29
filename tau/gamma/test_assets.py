@@ -620,5 +620,20 @@ def test_stage_a_shell_wiring() -> None:
     assert "archive-entity-delete" in read("style.css")
     assert "archive-card-wrap" in read("style.css")
     assert "archive-head-meta" in read("style.css")
+    assert "listWorkspace" in api_js and "listWorkspace" in panels
+    assert "readWorkspaceFile" in api_js and "readWorkspaceFile" in panels
+    assert "export class EditorPanel extends Panel" in panels
+    assert 'id="editor-panel"' in read("index.html")
+    assert "editor-session" in panels
+    assert "editor-workspace-list" in panels
+    assert "editor-up" in panels
+    assert "editor-file-content" in panels
+    assert "editor-context" in panels
+    assert "workspaceErrorMessage" in panels
+    assert "normalizeWorkspaceEntries" in panels
+    assert "symlink" in panels
+    assert "readable:" in panels
+    assert "editor-body" in read("style.css")
+    assert "editor-file-content" in read("style.css")
     assert "applyFilters" in panels
     assert "replaceState" in panels

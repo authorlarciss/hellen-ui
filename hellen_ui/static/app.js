@@ -1,5 +1,5 @@
 import { getCapabilities, subscribeRuntimeEvents } from "./api.js";
-import { AgentPanel, ArchivePanel, SettingsPanel, isSessionKind } from "./panels.js";
+import { AgentPanel, ArchivePanel, EditorPanel, SettingsPanel, isSessionKind } from "./panels.js";
 
 const statusEl = document.querySelector("#status");
 const toastEl = document.querySelector("#toast");
@@ -64,6 +64,7 @@ window.addEventListener("unhandledrejection", (event) => {
 
 const agentPanel = new AgentPanel();
 const archivePanel = new ArchivePanel();
+const editorPanel = new EditorPanel();
 const settingsPanel = new SettingsPanel();
 
 /* Переключение режимов: одна оболочка, три режима + настройки вне режимов. */
@@ -99,6 +100,8 @@ function setMode(mode) {
     agentPanel.onShow();
   } else if (mode === "archive") {
     void archivePanel.load();
+  } else if (mode === "editor") {
+    void editorPanel.onShow();
   }
 }
 
@@ -121,6 +124,8 @@ const context = {
     agentPanel.setSession(entity);
   },
   archivePanel,
+  editorPanel,
+  getCurrentSessionId: () => agentPanel.current,
   onRolesChanged: () => {
     void agentPanel.refreshRoles();
   },
@@ -141,6 +146,7 @@ for (const button of document.querySelectorAll("[data-mode]")) {
 
 await archivePanel.mount(document.querySelector("#archive-panel"), context);
 await agentPanel.mount(document.querySelector("#agent-panel"), context);
+await editorPanel.mount(document.querySelector("#editor-panel"), context);
 await settingsPanel.mount(document.querySelector("#settings-panel"), context);
 
 setMode("agent");

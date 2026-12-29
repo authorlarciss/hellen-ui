@@ -39,7 +39,9 @@ import {
   listSessionNotes,
   listSessionParticipants,
   listSessionShellJobs,
+  listWorkspace,
   queueSessionInbox,
+  readWorkspaceFile,
   restoreArchive,
   restoreArchiveEntity,
   reviseSessionNote,
@@ -686,6 +688,57 @@ export function formatBytes(value) {
   if (number < 1024 * 1024) return `${(number / 1024).toFixed(1)} KiB`;
   if (number < 1024 * 1024 * 1024) return `${(number / (1024 * 1024)).toFixed(1)} MiB`;
   return `${(number / (1024 * 1024 * 1024)).toFixed(1)} GiB`;
+}
+
+export function normalizeWorkspaceEntries(input) {
+  const raw = Array.isArray(input) ? input : input?.entries ?? input?.items ?? [];
+  return raw
+    .filter((item) => item && typeof item === "object" && typeof item.name === "string" && item.name)
+    .map((item) => ({
+      ...item,
+      name: String(item.name),
+      type: ["dir", "file", "symlink", "other"].includes(item.type) ? item.type : "other",
+      size:
+        typeof item.size === "number" && Number.isFinite(item.size) && item.size >= 0
+          ? item.size
+          : null,
+      readable: Boolean(item.readable),
+    }));
+}
+
+export function workspaceEntryPath(base, name) {
+  const root = String(base ?? "").trim();
+  const clean = String(name ?? "").replace(/^\/+/, "");
+  if (!root || root === ".") return clean;
+  return clean ? `${root.replace(/\/+$/, "")}/${clean}` : root;
+}
+
+export function parentWorkspacePath(path) {
+  const value = String(path ?? "").replace(/^\/+|\/+$/g, "");
+  if (!value || value === ".") return ".";
+  const parts = value.split("/").filter(Boolean);
+  parts.pop();
+  return parts.length ? parts.join("/") : ".";
+}
+
+export function workspaceErrorMessage(problem, action = "Workspace") {
+  const status = problem?.status;
+  const code = problem?.code;
+  if (status === 403 || code === "forbidden" || code === "permission_denied") {
+    return `${action}: нет прав (403)`;
+  }
+  if (status === 404 || code === "path_not_found" || code === "session_not_found" || code === "not_found") {
+    return `${action}: не найдено (404)`;
+  }
+  if (status === 413 || code === "file_too_large") return `${action}: файл слишком большой (413)`;
+  if (status === 415 || code === "binary_file") return `${action}: бинарный/не-UTF-8 файл (415)`;
+  if (status === 503 || code === "workspace_unavailable" || code === "sessions_unavailable") {
+    return `${action}: недоступно (503)`;
+  }
+  if (status === 400 || code === "bad_request" || code === "invalid_path" || code === "workspace_root_invalid") {
+    return `${action}: ошибка валидации (400)`;
+  }
+  return `${action}: ${problem?.message ?? problem}`;
 }
 
 export function capabilityLabel(item) {
@@ -1951,6 +2004,328 @@ export class ArchivePanel extends Panel {
     const fragment = document.createDocumentFragment();
     fragment.append(dt, dd);
     return fragment;
+  }
+}
+
+/* ── Editor (read-only workspace viewer) ────────────────────────────── */
+
+export class EditorPanel extends Panel {
+  constructor() {
+    super({ id: "editor", title: "Редактор" });
+    this.sessions = [];
+    this.sessionId = null;
+    this.workspaceRoot = null;
+    this.path = ".";
+    this.entries = [];
+    this.file = null;
+    this.workspaceAvailable = true;
+    this.loaded = false;
+    this.status = "idle";
+    this.seq = 0;
+    this.sessionsSeq = 0;
+  }
+
+  async mount(root, context) {
+    await super.mount(root, context);
+    this.root.innerHTML = `
+      <div class="editor-head">
+        <div>
+          <h2>Редактор</h2>
+          <p class="muted">Read-only просмотр workspace выбранной сессии.</p>
+        </div>
+        <span id="editor-root-pill" class="pill">—</span>
+      </div>
+      <div id="editor-error" class="error" hidden></div>
+      <div class="editor-toolbar">
+        <label class="field">Сессия
+          <select id="editor-session"></select>
+        </label>
+        <button type="button" id="editor-refresh" class="ghost small">⟳ Обновить</button>
+        <button type="button" id="editor-up" class="ghost small">↑ Вверх</button>
+        <span id="editor-path" class="meta">.</span>
+      </div>
+      <div class="editor-body">
+        <div class="editor-workspace">
+          <div class="editor-list-head">Файлы <span id="editor-entries-count" class="pill">0</span></div>
+          <div id="editor-workspace-list" class="workspace-list"></div>
+        </div>
+        <div class="editor-file-pane">
+          <div class="editor-file-head">
+            <span id="editor-file-path" class="meta">файл не открыт</span>
+            <span id="editor-file-meta" class="meta"></span>
+          </div>
+          <textarea id="editor-file-content" class="editor-file-content" readonly
+            spellcheck="false" placeholder="Выбери файл для просмотра"></textarea>
+        </div>
+      </div>
+    `;
+    this.root.querySelector("#editor-session")?.addEventListener("change", (event) => {
+      void this.selectEditorSession(event.target.value);
+    });
+    this.root.querySelector("#editor-refresh")?.addEventListener("click", () => {
+      if (this.sessionId) void this.loadWorkspace(this.path);
+      else void this.loadSessions();
+    });
+    this.root.querySelector("#editor-up")?.addEventListener("click", () => {
+      if (!this.sessionId || this.path === ".") return;
+      void this.loadWorkspace(parentWorkspacePath(this.path));
+    });
+    this.renderEditorContext();
+  }
+
+  async onShow() {
+    if (!this.loaded) {
+      await this.loadSessions();
+      this.loaded = true;
+    }
+  }
+
+  showEditorError(message) {
+    const error = this.root?.querySelector("#editor-error");
+    if (!error) return;
+    error.hidden = message === "";
+    error.textContent = message;
+  }
+
+  async loadSessions() {
+    const seq = ++this.sessionsSeq;
+    this.status = "loading";
+    this.renderEditorContext();
+    try {
+      const payload = await listAgentSessions();
+      if (seq !== this.sessionsSeq) return;
+      this.sessions = Array.isArray(payload?.sessions) ? payload.sessions : [];
+      const select = this.root?.querySelector("#editor-session");
+      if (select) {
+        select.replaceChildren();
+        for (const session of this.sessions) {
+          const option = document.createElement("option");
+          option.value = session.id;
+          option.textContent = `${sessionLabel(session)} · ${session.id}`;
+          select.append(option);
+        }
+      }
+      const preferred = this.sessionId ?? this.context?.getCurrentSessionId?.() ?? null;
+      const next =
+        this.sessions.find((item) => item.id === preferred)?.id ??
+        this.sessions[0]?.id ??
+        null;
+      if (select && next) select.value = next;
+      if (!next) {
+        this.sessionId = null;
+        this.workspaceRoot = null;
+        this.path = ".";
+        this.entries = [];
+        this.file = null;
+        this.status = "empty";
+        this.renderWorkspace();
+        this.renderEditorContext();
+        return;
+      }
+      if (this.sessionId !== next || !this.entries.length) {
+        await this.selectEditorSession(next);
+      } else {
+        await this.loadWorkspace(this.path);
+      }
+    } catch (problem) {
+      if (seq !== this.sessionsSeq) return;
+      this.workspaceAvailable = false;
+      this.status = "unavailable";
+      this.showEditorError(workspaceErrorMessage(problem, "Сессии редактора"));
+      this.renderWorkspace();
+      this.renderEditorContext();
+    }
+  }
+
+  async selectEditorSession(sessionId) {
+    if (!sessionId) return;
+    this.sessionId = String(sessionId);
+    const select = this.root?.querySelector("#editor-session");
+    if (select) select.value = this.sessionId;
+    this.path = ".";
+    this.file = null;
+    this.workspaceAvailable = true;
+    const merged = this.sessions.find((item) => item.id === this.sessionId);
+    this.workspaceRoot = merged?.cwd ?? this.workspaceRoot;
+    await this.loadWorkspace(".");
+  }
+
+  async loadWorkspace(path = this.path) {
+    if (!this.sessionId) return;
+    const seq = ++this.seq;
+    this.status = "loading";
+    this.showEditorError("");
+    this.renderEditorContext();
+    try {
+      const payload = await listWorkspace(this.sessionId, path === "." ? "" : path);
+      if (seq !== this.seq) return;
+      this.workspaceRoot = payload?.root ?? this.workspaceRoot;
+      this.path = payload?.path ?? (path || ".");
+      this.entries = normalizeWorkspaceEntries(payload);
+      this.file = null;
+      this.workspaceAvailable = true;
+      this.status = "ready";
+      this.renderWorkspace();
+      this.renderEditorContext();
+    } catch (problem) {
+      if (seq !== this.seq) return;
+      if (problem?.status === 503 || (problem?.status === 404 && problem?.code === "not_found")) {
+        this.workspaceAvailable = false;
+        this.status = "unavailable";
+        this.entries = [];
+        this.showEditorError("");
+      } else {
+        this.status = "error";
+        this.showEditorError(workspaceErrorMessage(problem, "Список workspace"));
+      }
+      this.renderWorkspace();
+      this.renderEditorContext();
+    }
+  }
+
+  async openWorkspaceFile(path) {
+    if (!this.sessionId) return;
+    const seq = ++this.seq;
+    this.status = "loading";
+    this.showEditorError("");
+    this.renderEditorContext();
+    try {
+      const payload = await readWorkspaceFile(this.sessionId, path);
+      if (seq !== this.seq) return;
+      this.file = payload ?? {};
+      this.workspaceRoot = payload?.root ?? this.workspaceRoot;
+      this.path = parentWorkspacePath(payload?.path ?? path);
+      this.status = "ready";
+      const content = payload?.content ?? payload?.text ?? "";
+      const area = this.root?.querySelector("#editor-file-content");
+      if (area) area.value = typeof content === "string" ? content : String(content);
+      const filePath = this.root?.querySelector("#editor-file-path");
+      if (filePath) filePath.textContent = payload?.path ?? path;
+      const meta = this.root?.querySelector("#editor-file-meta");
+      if (meta) {
+        meta.textContent = [
+          payload?.encoding || "utf-8",
+          payload?.size != null ? `${payload.size} B` : null,
+        ]
+          .filter(Boolean)
+          .join(" · ");
+      }
+      this.renderWorkspace();
+      this.renderEditorContext();
+    } catch (problem) {
+      if (seq !== this.seq) return;
+      this.status = "error";
+      this.showEditorError(workspaceErrorMessage(problem, "Чтение файла"));
+      this.renderEditorContext();
+    }
+  }
+
+  renderWorkspace() {
+    const box = this.root?.querySelector("#editor-workspace-list");
+    if (!box) return;
+    box.replaceChildren();
+    const count = this.root?.querySelector("#editor-entries-count");
+    if (count) count.textContent = String(this.entries.length);
+    const pathEl = this.root?.querySelector("#editor-path");
+    if (pathEl) pathEl.textContent = this.path || ".";
+    const up = this.root?.querySelector("#editor-up");
+    if (up) up.disabled = !this.sessionId || this.path === ".";
+    const rootPill = this.root?.querySelector("#editor-root-pill");
+    if (rootPill) rootPill.textContent = this.workspaceRoot || "—";
+    if (!this.file) {
+      const area = this.root?.querySelector("#editor-file-content");
+      if (area) area.value = "";
+      const filePath = this.root?.querySelector("#editor-file-path");
+      if (filePath) filePath.textContent = "файл не открыт";
+      const meta = this.root?.querySelector("#editor-file-meta");
+      if (meta) meta.textContent = "";
+    }
+    if (!this.workspaceAvailable) {
+      const note = document.createElement("p");
+      note.className = "muted";
+      note.textContent = "Workspace viewer недоступен в этом runtime.";
+      box.append(note);
+      return;
+    }
+    if (!this.sessionId) {
+      const note = document.createElement("p");
+      note.className = "muted";
+      note.textContent = "Выбери сессию для просмотра workspace.";
+      box.append(note);
+      return;
+    }
+    if (this.entries.length === 0) {
+      const note = document.createElement("p");
+      note.className = "muted";
+      note.textContent = "Папка пуста.";
+      box.append(note);
+      return;
+    }
+    for (const entry of this.entries) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = `workspace-entry ${entry.type}${entry.readable ? "" : " unreadable"}`;
+      row.dataset.entryName = entry.name;
+      row.disabled = !entry.readable;
+      row.title = `${entry.type} · readable: ${entry.readable}`;
+      const name = document.createElement("span");
+      name.className = "workspace-entry-name";
+      name.textContent = entry.name;
+      const type = document.createElement("span");
+      type.className = "workspace-entry-type";
+      type.textContent = entry.type;
+      const size = document.createElement("span");
+      size.className = "workspace-entry-size meta";
+      size.textContent = entry.size == null ? "—" : `${entry.size} B`;
+      const readable = document.createElement("span");
+      readable.className = "workspace-entry-readable meta";
+      readable.textContent = `readable: ${entry.readable ? "true" : "false"}`;
+      row.append(name, type, size, readable);
+      if (entry.readable) {
+        row.addEventListener("click", () => {
+          const target = workspaceEntryPath(this.path, entry.name);
+          if (entry.type === "dir") void this.loadWorkspace(target);
+          else if (entry.type === "file" || entry.type === "symlink") {
+            void this.openWorkspaceFile(target);
+          }
+        });
+      }
+      box.append(row);
+    }
+  }
+
+  renderEditorContext() {
+    const box = document.querySelector("#editor-context");
+    if (!box) return;
+    const row = (name, value) => {
+      const div = document.createElement("div");
+      div.className = "param-row";
+      const dt = document.createElement("dt");
+      dt.textContent = name;
+      const dd = document.createElement("dd");
+      dd.textContent = value;
+      div.append(dt, dd);
+      return div;
+    };
+    const status = !this.workspaceAvailable
+      ? "unavailable"
+      : this.status || "idle";
+    const dl = document.createElement("dl");
+    dl.className = "param-rows";
+    dl.append(
+      row("Session", this.sessionId || "—"),
+      row("Root", this.workspaceRoot || "—"),
+      row("Path", this.path || "."),
+      row("Status", status),
+    );
+    if (this.file?.path) {
+      dl.append(
+        row("File", this.file.path),
+        row("Encoding", this.file.encoding || "utf-8"),
+        row("Size", this.file.size != null ? `${this.file.size} B` : "—"),
+      );
+    }
+    box.replaceChildren(dl);
   }
 }
 

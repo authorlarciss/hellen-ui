@@ -31,7 +31,9 @@ import {
   listSessionNotes,
   listSessionParticipants,
   listSessionShellJobs,
+  listWorkspace,
   mapStreamEvent,
+  readWorkspaceFile,
   reviseSessionNote,
   restoreArchiveEntity,
   queueSessionInbox,
@@ -71,6 +73,10 @@ import {
   normalizeArchives,
   normalizeCompactions,
   normalizeDescriptionSource,
+  normalizeWorkspaceEntries,
+  parentWorkspacePath,
+  workspaceEntryPath,
+  workspaceErrorMessage,
   normalizeInvocations,
   normalizeParticipants,
   normalizeNotes,
@@ -1400,6 +1406,60 @@ test("archives API client list/get/create/update/delete/restore/stats", async ()
     assert.equal(calls[9].url, "/api/v1/archives/arc-1/entities/entity-2");
     assert.equal(calls[9].options.method, "DELETE");
     assert.equal(JSON.parse(calls[9].options.body).expected_rev, 6);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+
+test("workspace helpers handle entries, paths and errors", () => {
+  const entries = normalizeWorkspaceEntries({
+    entries: [
+      { name: "notes.txt", type: "file", size: 12, readable: true },
+      { name: "subdir", type: "dir", size: null, readable: true },
+      { name: "escape.txt", type: "symlink", size: null, readable: false },
+      { name: "bad", type: "other", size: -1, readable: 0 },
+      null,
+    ],
+  });
+  assert.equal(entries.length, 4);
+  assert.equal(entries[2].type, "symlink");
+  assert.equal(entries[2].readable, false);
+  assert.equal(entries[3].size, null);
+  assert.equal(workspaceEntryPath(".", "notes.txt"), "notes.txt");
+  assert.equal(workspaceEntryPath("subdir", "nested.txt"), "subdir/nested.txt");
+  assert.equal(parentWorkspacePath("subdir/nested.txt"), "subdir");
+  assert.equal(parentWorkspacePath("subdir"), ".");
+  assert.equal(parentWorkspacePath("."), ".");
+  assert.match(workspaceErrorMessage({ status: 400 }, "Workspace"), /400/);
+  assert.match(workspaceErrorMessage({ status: 403 }, "Workspace"), /403/);
+  assert.match(workspaceErrorMessage({ status: 404 }, "Workspace"), /404/);
+  assert.match(workspaceErrorMessage({ status: 413 }, "Workspace"), /413/);
+  assert.match(workspaceErrorMessage({ status: 415 }, "Workspace"), /415/);
+  assert.match(workspaceErrorMessage({ status: 503 }, "Workspace"), /503/);
+});
+
+test("workspace API client lists and reads session workspace", async () => {
+  const previousFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, options });
+    return new Response(JSON.stringify({ session_id: "s-1", root: "/work", path: "subdir" }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  try {
+    await listWorkspace("s-1", "");
+    await listWorkspace("s-1", "subdir");
+    await readWorkspaceFile("s-1", "subdir/nested file.txt");
+    assert.equal(calls[0].url, "/api/v1/sessions/s-1/workspace");
+    assert.equal(calls[1].url, "/api/v1/sessions/s-1/workspace?path=subdir");
+    assert.equal(
+      calls[2].url,
+      "/api/v1/sessions/s-1/workspace/file?path=subdir%2Fnested+file.txt",
+    );
+    assert.equal(calls[0].options.method, "GET");
   } finally {
     globalThis.fetch = previousFetch;
   }
