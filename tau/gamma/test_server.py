@@ -21,6 +21,10 @@ class FakeRuntime(BaseHTTPRequestHandler):
     seen: list[tuple[str, str | None]] = []
     auth: list[str | None] = []
     posts: list[dict[str, Any]] = []
+    archive_deleted: set[str] = set()
+    workspace_content = "Hello\nмир\n"
+    workspace_sha = "b" * 64
+    workspace_conflict_next = False
 
     def do_GET(self) -> None:  # noqa: N802
         FakeRuntime.seen.append((self.path, self.headers.get("X-Hellen-Api")))
@@ -99,17 +103,18 @@ class FakeRuntime(BaseHTTPRequestHandler):
                     400, {"code": "invalid_path", "message": "path query parameter is required"}
                 )
                 return
+            content = FakeRuntime.workspace_content
             self._json(
                 200,
                 {
                     "session_id": "s-1",
                     "root": "/work",
                     "path": requested,
-                    "size": len("Hello\nмир\n".encode()),
+                    "size": len(content.encode()),
                     "encoding": "utf-8",
-                    "sha256": "b" * 64,
-                    "content": "Hello\nмир\n",
-                    "text": "Hello\nмир\n",
+                    "sha256": FakeRuntime.workspace_sha,
+                    "content": content,
+                    "text": content,
                 },
             )
             return
@@ -217,6 +222,7 @@ class FakeRuntime(BaseHTTPRequestHandler):
             )
             return
         if path == "/api/v1/archives/arc-1/entities":
+            deleted = "scoped-1" in FakeRuntime.archive_deleted
             self._json(
                 200,
                 {
@@ -226,11 +232,20 @@ class FakeRuntime(BaseHTTPRequestHandler):
                             "id": "scoped-1",
                             "kind": "hellen.session",
                             "archive_id": "arc-1",
+                            "rev": 2 if deleted else 1,
+                            "deleted": deleted,
+                            "updated_at": "2026-12-26T00:00:00+00:00",
+                            "facets": {"text": [{"kind": "text", "value": "needle"}]},
+                        },
+                        {
+                            "id": "scoped-ref",
+                            "kind": "hellen.session",
+                            "archive_id": "arc-1",
                             "rev": 1,
                             "deleted": False,
                             "updated_at": "2026-12-26T00:00:00+00:00",
-                            "facets": {"text": [{"kind": "text", "value": "needle"}]},
-                        }
+                            "facets": {"text": [{"kind": "text", "value": "referenced"}]},
+                        },
                     ],
                     "items": [
                         {
@@ -689,6 +704,19 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 {"code": "embedding_missing", "message": "entity has no embedding artifact"},
             )
             return
+        if path == "/api/v1/archives/arc-1/entities/scoped-1/restore":
+            FakeRuntime.archive_deleted.discard("scoped-1")
+            entity = {
+                "id": "scoped-1",
+                "kind": "hellen.session",
+                "archive_id": "arc-1",
+                "rev": 3,
+                "deleted": False,
+                "updated_at": "2026-12-26T00:00:06+00:00",
+                "facets": {"text": [{"kind": "text", "value": "needle"}]},
+            }
+            self._json(200, {**entity, "entity": dict(entity)})
+            return
         if path == "/api/v1/archives/arc-1/entities/scoped-deleted/restore":
             entity = {
                 "id": "scoped-deleted",
@@ -1127,6 +1155,7 @@ class FakeRuntime(BaseHTTPRequestHandler):
             )
             return
         if path == "/api/v1/archives/arc-1/entities/scoped-1":
+            FakeRuntime.archive_deleted.add("scoped-1")
             if body.get("expected_rev") != 1:
                 self._json(409, {"code": "entity_conflict", "message": "rev conflict"})
                 return
@@ -1176,6 +1205,22 @@ class FakeRuntime(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/api/v1/sessions/s-1/workspace/file":
             content = str(body.get("content", ""))
+            if FakeRuntime.workspace_conflict_next:
+                FakeRuntime.workspace_conflict_next = False
+                self._json(
+                    409,
+                    {"code": "sha256_conflict", "message": "workspace file sha256 conflict"},
+                )
+                return
+            expected = body.get("expected_sha256")
+            if expected is not None and expected != FakeRuntime.workspace_sha:
+                self._json(
+                    409,
+                    {"code": "sha256_conflict", "message": "workspace file sha256 conflict"},
+                )
+                return
+            FakeRuntime.workspace_content = content
+            FakeRuntime.workspace_sha = "c" * 64
             self._json(
                 200,
                 {
@@ -1183,7 +1228,7 @@ class FakeRuntime(BaseHTTPRequestHandler):
                     "root": "/work",
                     "path": "notes.txt",
                     "size": len(content.encode()),
-                    "sha256": "c" * 64,
+                    "sha256": FakeRuntime.workspace_sha,
                     "encoding": "utf-8",
                     "created": False,
                 },

@@ -92,3 +92,122 @@ def test_editor_mode_workspace_list_and_read_file(browser: GeckoDriver, ui: Any)
     browser.wait_for("document.querySelector('#editor-file-content')?.value?.includes('Hello')")
     path = browser.execute("return document.querySelector('#editor-file-path')?.textContent || '';")
     assert "notes.txt" in str(path)
+
+
+def _click_js(selector: str) -> str:
+    return (
+        "const node = document.querySelector(" + repr(selector) + ");"
+        "if (!node) return false; node.click(); return true;"
+    )
+
+
+def test_mode_switching_keeps_right_panel_visible(browser: GeckoDriver, ui: Any) -> None:
+    _open_app(browser, ui)
+    for mode, screen_selector, context_selector in (
+        ("archive", "#archive-catalog-section", "#archive-context-section"),
+        ("editor", "#editor-panel", "#editor-context-section"),
+        ("agent", "#agent-messages", "#agent-params"),
+    ):
+        clicked = browser.execute(
+            "const button = document.querySelector("
+            + repr(f'[data-mode="{mode}"]')
+            + "); if (!button) return false; button.click(); return true;"
+        )
+        assert clicked is True
+        browser.wait_for(
+            "document.querySelector('#session-panel')?.getBoundingClientRect().width > 0 && "
+            f"document.querySelector({repr(screen_selector)}) !== null && "
+            f"document.querySelector({repr(context_selector)}) !== null && "
+            f"getComputedStyle(document.querySelector({repr(context_selector)})).display !== 'none'"
+        )
+
+
+def test_archive_entity_detail_delete_restore_and_similar(browser: GeckoDriver, ui: Any) -> None:
+    _open_app(browser, ui)
+    assert browser.execute(_click_js('[data-mode="archive"]')) is True
+    browser.wait_for("document.querySelectorAll('.archive-catalog-card').length > 0")
+    assert browser.execute(_click_js(".archive-catalog-card")) is True
+    browser.wait_for(
+        "document.querySelector('#archive-object-scope')?.textContent?.includes('arc-1')"
+    )
+    browser.wait_for(
+        "document.querySelector('.archive-card[data-entity-id=\"scoped-1\"]') !== null"
+    )
+    assert browser.execute(_click_js('.archive-card[data-entity-id="scoped-1"]')) is True
+    browser.wait_for(
+        "document.querySelector('#archive-detail h3')?.textContent?.includes('scoped-1')"
+    )
+    browser.wait_for("document.querySelector('#archive-detail-delete') !== null")
+    assert browser.execute(_click_js("#archive-detail-delete")) is True
+    browser.wait_for("document.querySelector('#archive-detail-restore') !== null")
+    assert browser.execute(_click_js("#archive-detail-restore")) is True
+    browser.wait_for("document.querySelector('#archive-detail-delete') !== null")
+    assert browser.execute(_click_js("#archive-similar")) is True
+    browser.wait_for("document.querySelectorAll('.archive-similar-hit').length > 0")
+    hits = browser.execute(
+        "return document.querySelector('#archive-similar-results')?.textContent || '';"
+    )
+    assert "scoped-2" in str(hits)
+    assert "score:" in str(hits)
+
+
+def test_archive_entity_delete_conflict_message(browser: GeckoDriver, ui: Any) -> None:
+    _open_app(browser, ui)
+    assert browser.execute(_click_js('[data-mode="archive"]')) is True
+    browser.wait_for("document.querySelectorAll('.archive-catalog-card').length > 0")
+    assert browser.execute(_click_js(".archive-catalog-card")) is True
+    browser.wait_for(
+        "document.querySelector('.archive-card[data-entity-id=\"scoped-ref\"]') !== null"
+    )
+    assert browser.execute(_click_js('.archive-card[data-entity-id="scoped-ref"]')) is True
+    browser.wait_for("document.querySelector('#archive-detail-delete') !== null")
+    assert browser.execute(_click_js("#archive-detail-delete")) is True
+    browser.wait_for(
+        "document.querySelector('#archive-error')?.textContent?.includes('reference_in_use')"
+    )
+
+
+def test_editor_edit_save_and_sha_conflict_reload(browser: GeckoDriver, ui: Any) -> None:
+    _open_app(browser, ui)
+    assert browser.execute(_click_js('[data-mode="editor"]')) is True
+    browser.wait_for("document.querySelector('#editor-session')?.options?.length > 0")
+    browser.wait_for(
+        "document.querySelectorAll('#editor-workspace-list .workspace-entry').length > 0"
+    )
+    assert (
+        browser.execute(
+            "const row = Array.from("
+            "document.querySelectorAll('#editor-workspace-list .workspace-entry'))"
+            ".find((item) => item.dataset.entryName === 'notes.txt');"
+            "if (!row) return false; row.click(); return true;"
+        )
+        is True
+    )
+    browser.wait_for("document.querySelector('#editor-file-content')?.value?.includes('Hello')")
+
+    edit_script = (
+        "const area = document.querySelector('#editor-file-content');"
+        "if (!area) return false;"
+        "area.value = arguments[0];"
+        "area.dispatchEvent(new Event('input', { bubbles: true }));"
+        "return true;"
+    )
+    assert browser.execute(edit_script, ["edited by e2e"]) is True
+    browser.wait_for("document.querySelector('#editor-file-dirty')?.hidden === false")
+    browser.wait_for("document.querySelector('#editor-save')?.disabled === false")
+    assert browser.execute(_click_js("#editor-save")) is True
+    browser.wait_for("document.querySelector('#editor-file-dirty')?.hidden === true")
+    browser.wait_for(
+        "document.querySelector('#editor-file-meta')?.textContent?.includes('sha256: cccccccccccc')"
+    )
+
+    assert browser.execute(edit_script, ["conflict edit"]) is True
+    browser.wait_for("document.querySelector('#editor-file-dirty')?.hidden === false")
+    _, runtime = ui
+    runtime.RequestHandlerClass.workspace_conflict_next = True
+    assert browser.execute(_click_js("#editor-save")) is True
+    browser.wait_for(
+        "document.querySelector('#editor-error')?.textContent?.includes('sha256_conflict')"
+    )
+    browser.wait_for("document.querySelector('#editor-file-content')?.value === 'edited by e2e'")
+    browser.wait_for("document.querySelector('#editor-file-dirty')?.hidden === true")

@@ -19,6 +19,10 @@ def ui() -> Any:
     FakeRuntime.seen = []
     FakeRuntime.auth = []
     FakeRuntime.posts = []
+    FakeRuntime.archive_deleted = set()
+    FakeRuntime.workspace_content = "Hello\nмир\n"
+    FakeRuntime.workspace_sha = "b" * 64
+    FakeRuntime.workspace_conflict_next = False
     runtime = ThreadingHTTPServer(("127.0.0.1", 0), FakeRuntime)
     threads = [start(runtime)]
     app = build_app(

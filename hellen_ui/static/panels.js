@@ -2009,10 +2009,11 @@ export class ArchivePanel extends Panel {
       const wasSelected = this.selected?.id === entity.id;
       await this.loadObjectList();
       if (wasSelected) {
-        this.selected = { ...entity, ...deleted, deleted: true };
+        const updated = { ...entity, ...deleted, deleted: true };
+        this.selected = updated;
         this.selectedDetail = deleted;
         this.renderContextPanel();
-        this.refreshDetailAfterRestore(deleted);
+        await this.select(updated, { keepArchive: true });
       }
     } catch (problem) {
       const message = archiveErrorMessage(problem, `Delete ${entity.id}`);
@@ -2036,10 +2037,11 @@ export class ArchivePanel extends Panel {
       const wasSelected = this.selected?.id === entity.id;
       await this.loadObjectList();
       if (wasSelected) {
-        this.selected = { ...entity, ...restored, deleted: false };
+        const updated = { ...entity, ...restored, deleted: false };
+        this.selected = updated;
         this.selectedDetail = restored;
         this.renderContextPanel();
-        this.refreshDetailAfterRestore(restored);
+        await this.select(updated, { keepArchive: true });
       }
     } catch (problem) {
       const message = archiveErrorMessage(problem, `Restore ${entity.id}`);
@@ -2135,6 +2137,25 @@ export class ArchivePanel extends Panel {
         void this.findSimilarObjects(entity);
       });
       actions.append(similar);
+    }
+    if (scopedSelection) {
+      const lifecycle = document.createElement("button");
+      lifecycle.type = "button";
+      lifecycle.className = "ghost small";
+      if (entity.deleted) {
+        lifecycle.id = "archive-detail-restore";
+        lifecycle.textContent = "Restore";
+        lifecycle.addEventListener("click", () => {
+          void this.restoreObject(entity);
+        });
+      } else {
+        lifecycle.id = "archive-detail-delete";
+        lifecycle.textContent = "Delete";
+        lifecycle.addEventListener("click", () => {
+          void this.deleteObject(entity);
+        });
+      }
+      actions.append(lifecycle);
     }
     if (actions.childNodes.length > 0) detail.append(actions);
 
