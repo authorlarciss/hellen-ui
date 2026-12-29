@@ -229,6 +229,68 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 },
             )
             return
+        if path == "/api/v1/archives/arc-other":
+            self._json(
+                200,
+                {
+                    "archive_id": "arc-other",
+                    "id": "arc-other",
+                    "title": "Other archive",
+                    "primary_type_id": "hellen.session",
+                    "type_id": "hellen.session",
+                    "status": "active",
+                    "owner": "alice",
+                    "tags": [],
+                    "favorite": False,
+                    "object_count": 1,
+                    "storage_bytes": 0,
+                    "updated_at": "2026-12-26T00:00:11+00:00",
+                    "rev": 1,
+                },
+            )
+            return
+        if path == "/api/v1/archives/arc-other/entities":
+            entity = {
+                "id": "ext-parent",
+                "kind": "hellen.session",
+                "archive_id": "arc-other",
+                "rev": 1,
+                "deleted": False,
+                "updated_at": "2026-12-26T00:00:11+00:00",
+                "facets": {"text": [{"kind": "text", "value": "external parent"}]},
+            }
+            self._json(
+                200,
+                {
+                    "archive_id": "arc-other",
+                    "entities": [entity],
+                    "items": [entity],
+                    "count": 1,
+                    "total": 1,
+                    "limit": 50,
+                    "offset": 0,
+                    "include_deleted": False,
+                },
+            )
+            return
+        if path == "/api/v1/archives/arc-other/entities/ext-parent/graph":
+            self._json(
+                200,
+                {
+                    "archive_id": "arc-other",
+                    "id": "ext-parent",
+                    "entity_id": "ext-parent",
+                    "kind": "hellen.session",
+                    "object_ref": "hellen://archive/arc-other/entity/ext-parent",
+                    "ref": "hellen://archive/arc-other/entity/ext-parent",
+                    "parents": [],
+                    "children": [],
+                    "parent_count": 0,
+                    "children_count": 0,
+                    "counts": {"parents": 0, "children": 0},
+                },
+            )
+            return
         if path in {
             "/api/v1/archives/arc-1/entities/scoped-1/graph",
             "/api/v1/archives/arc-1/entities/scoped-ref/graph",
@@ -246,15 +308,27 @@ class FakeRuntime(BaseHTTPRequestHandler):
                     "kind": "hellen.session",
                     "object_ref": ref_self,
                     "ref": ref_self,
-                    "parents": [
-                        {
-                            "id": "scoped-ref",
-                            "kind": "hellen.session",
-                            "archive_id": "arc-1",
-                            "object_ref": ref_parent,
-                            "ref": ref_parent,
-                        }
-                    ],
+                    "parents": (
+                        [
+                            {
+                                "id": "scoped-ref",
+                                "kind": "hellen.session",
+                                "archive_id": "arc-1",
+                                "object_ref": ref_parent,
+                                "ref": ref_parent,
+                            }
+                        ]
+                        if graph_entity_id == "scoped-1"
+                        else [
+                            {
+                                "id": "ext-parent",
+                                "kind": "hellen.session",
+                                "archive_id": "arc-other",
+                                "object_ref": "hellen://archive/arc-other/entity/ext-parent",
+                                "ref": "hellen://archive/arc-other/entity/ext-parent",
+                            }
+                        ]
+                    ),
                     "children": [
                         {
                             "id": "scoped-2",

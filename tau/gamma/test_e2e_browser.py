@@ -482,3 +482,36 @@ def test_editor_new_file_creates_and_saves(browser: GeckoDriver, ui: Any) -> Non
     )
     _, runtime = ui
     assert runtime.RequestHandlerClass.workspace_content == "new file content"
+
+
+def test_archive_graph_cross_archive_click(browser: GeckoDriver, ui: Any) -> None:
+    _open_app(browser, ui)
+    assert browser.execute(_click_js('[data-mode="archive"]')) is True
+    browser.wait_for("document.querySelectorAll('.archive-catalog-card').length > 0")
+    assert browser.execute(_click_js(".archive-catalog-card")) is True
+    browser.wait_for(
+        "document.querySelector('.archive-card[data-entity-id=\"scoped-1\"]') !== null"
+    )
+    assert browser.execute(_click_js('.archive-card[data-entity-id="scoped-1"]')) is True
+    browser.wait_for(
+        "document.querySelector('.archive-graph-ref[data-entity-id=\"scoped-ref\"]') !== null"
+    )
+    assert browser.execute(_click_js('.archive-graph-ref[data-entity-id="scoped-ref"]')) is True
+    browser.wait_for(
+        "document.querySelector('#archive-detail h3')?.textContent?.includes('scoped-ref')"
+    )
+    browser.wait_for(
+        "document.querySelector('.archive-graph-ref[data-entity-id=\"ext-parent\"]') !== null"
+    )
+    ref_text = browser.execute(
+        "return document.querySelector("
+        "'.archive-graph-ref[data-entity-id=\"ext-parent\"]')?.textContent || '';"
+    )
+    assert "arc-other" in str(ref_text)
+    assert browser.execute(_click_js('.archive-graph-ref[data-entity-id="ext-parent"]')) is True
+    browser.wait_for(
+        "document.querySelector('#archive-detail h3')?.textContent?.includes('ext-parent')"
+    )
+    browser.wait_for(
+        "document.querySelector('#archive-context')?.textContent?.includes('arc-other')"
+    )

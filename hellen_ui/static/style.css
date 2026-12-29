@@ -1889,5 +1889,6 @@ body:not(.agent-mode) .params > .approval { display: none !important; }
   min-width: 0;
 }
 .archive-graph-ref:hover { border-color: var(--accent-line); }
+.archive-graph-ref.cross-archive { border-left: 3px solid var(--warn); }
 .archive-graph-id { font-family: var(--mono); font-size: 11px; overflow-wrap: anywhere; }
 .archive-graph-ref .meta { font-size: 10px; overflow-wrap: anywhere; }

@@ -2216,9 +2216,9 @@ export class ArchivePanel extends Panel {
 
   async loadEntityGraph(entity, box = null) {
     const archiveId =
+      entity?.archive_id ??
       this.currentArchiveId ??
-      this.selectedArchive?.archive_id ??
-      entity?.archive_id;
+      this.selectedArchive?.archive_id;
     if (!archiveId || !entity?.id) return;
     const targetBox = box ?? this.root?.querySelector("#archive-graph");
     if (!targetBox) return;
@@ -2281,7 +2281,9 @@ export class ArchivePanel extends Panel {
       for (const ref of items) {
         const button = document.createElement("button");
         button.type = "button";
-        button.className = "archive-graph-ref";
+        const currentArchive = this.currentArchiveId ?? this.selectedArchive?.archive_id ?? null;
+        const crossArchive = Boolean(ref.archive_id && currentArchive && ref.archive_id !== currentArchive);
+        button.className = `archive-graph-ref${crossArchive ? " cross-archive" : ""}`;
         button.dataset.entityId = ref.id ?? "";
         button.dataset.archiveId = ref.archive_id ?? "";
         const canonical = ref.object_ref ?? ref.ref ?? "—";
@@ -2311,9 +2313,11 @@ export class ArchivePanel extends Panel {
       this.selectedArchive?.archive_id ??
       ref.entity?.archive_id;
     if (!archiveId) return;
-    let entity = (this.archiveEntities ?? []).find(
-      (item) => item.id === ref.id && (!item.archive_id || item.archive_id === archiveId),
-    ) ?? null;
+    let entity =
+      (this.archiveEntities ?? []).find(
+        (item) => item.id === ref.id && (!item.archive_id || item.archive_id === archiveId),
+      ) ?? null;
+    let lookupProblem = null;
     if (!entity) {
       try {
         const payload = await listArchiveEntities(archiveId, {
@@ -2322,21 +2326,40 @@ export class ArchivePanel extends Panel {
           includeDeleted: true,
         });
         entity = (payload?.entities ?? []).find((item) => item.id === ref.id) ?? null;
-      } catch {
-        entity = null;
+      } catch (problem) {
+        lookupProblem = problem;
       }
     }
     if (!entity) {
-      this.showArchiveError(`Graph: объект ${ref.id} не найден в архиве ${archiveId}`);
+      if (lookupProblem) {
+        this.showArchiveError(archiveErrorMessage(lookupProblem, `Graph ${archiveId}`));
+      } else {
+        this.showArchiveError(`Graph: объект ${ref.id} не найден в архиве ${archiveId}`);
+      }
       return;
+    }
+    const targetArchive = entity.archive_id ?? archiveId;
+    const currentArchive = this.selectedArchive?.archive_id ?? this.currentArchiveId ?? null;
+    if (targetArchive !== currentArchive) {
+      try {
+        const full = await getArchive(targetArchive);
+        this.selectedArchive = normalizeArchives(full)[0] ?? full;
+        this.currentArchiveId = targetArchive;
+        this.renderArchiveCatalogEditor();
+        this.renderContextPanel();
+      } catch (problem) {
+        this.showArchiveError(archiveErrorMessage(problem, `Архив ${targetArchive}`));
+        return;
+      }
     }
     await this.select(
       {
         ...entity,
-        archive_id: entity.archive_id ?? archiveId,
+        archive_id: targetArchive,
       },
       { keepArchive: true },
     );
+    if (targetArchive !== currentArchive) void this.loadObjectList();
   }
 
   async findSimilarObjects(entity) {
