@@ -637,6 +637,14 @@ def test_stage_a_shell_wiring() -> None:
     assert "normalizeWorkspaceEntries" in panels
     assert "symlink" in panels
     assert "readable:" in panels
+    assert "writeWorkspaceFile" in api_js and "writeWorkspaceFile" in panels
+    assert "saveWorkspaceFile" in panels
+    assert "createWorkspaceFile" in panels
+    assert "editor-save" in panels
+    assert "editor-file-dirty" in panels
+    assert "editor-new-name" in panels
+    assert "editor-new-file" in panels
+    assert "sha256_conflict" in panels
     assert "editor-body" in read("style.css")
     assert "editor-file-content" in read("style.css")
     assert "applyFilters" in panels

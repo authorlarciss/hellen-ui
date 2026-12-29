@@ -87,6 +87,24 @@ export async function readWorkspaceFile(sessionId, path) {
   );
 }
 
+export async function writeWorkspaceFile(
+  sessionId,
+  path,
+  content,
+  expectedSha256 = null,
+) {
+  const params = new URLSearchParams();
+  params.set("path", String(path ?? ""));
+  const body = { content: String(content ?? "") };
+  if (typeof expectedSha256 === "string" && expectedSha256) {
+    body.expected_sha256 = expectedSha256;
+  }
+  return request(
+    `/api/v1/sessions/${encodeURIComponent(sessionId)}/workspace/file?${params.toString()}`,
+    { method: "PUT", body },
+  );
+}
+
 export async function getEntity(id) {
   return request(`/api/v1/entities/${encodeURIComponent(id)}`);
 }

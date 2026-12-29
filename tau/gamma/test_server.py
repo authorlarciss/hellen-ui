@@ -110,6 +110,7 @@ class FakeRuntime(BaseHTTPRequestHandler):
                     "path": requested,
                     "size": len("Hello\nмир\n".encode()),
                     "encoding": "utf-8",
+                    "sha256": "b" * 64,
                     "content": "Hello\nмир\n",
                     "text": "Hello\nмир\n",
                 },
@@ -1082,6 +1083,21 @@ class FakeRuntime(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0"))
         body = json.loads(self.rfile.read(length) or b"{}")
         path = urlsplit(self.path).path
+        if path == "/api/v1/sessions/s-1/workspace/file":
+            content = str(body.get("content", ""))
+            self._json(
+                200,
+                {
+                    "session_id": "s-1",
+                    "root": "/work",
+                    "path": "notes.txt",
+                    "size": len(content.encode()),
+                    "sha256": "c" * 64,
+                    "encoding": "utf-8",
+                    "created": False,
+                },
+            )
+            return
         if path.startswith("/api/v1/roles/"):
             self._json(200, {**body, "id": path.rsplit("/", 1)[-1], "kind": "role", "rev": 2})
             return
@@ -1850,8 +1866,22 @@ def test_workspace_proxy(ui: Any) -> None:
     file_payload = json.loads(body)
     assert file_payload["path"] == "notes.txt"
     assert file_payload["encoding"] == "utf-8"
+    assert file_payload["sha256"] == "b" * 64
     assert file_payload["content"] == "Hello\nмир\n"
     assert file_payload["text"] == "Hello\nмир\n"
+
+    request = Request(
+        f"http://127.0.0.1:{port}/api/v1/sessions/s-1/workspace/file?path=notes.txt",
+        data=json.dumps({"content": "updated", "expected_sha256": "b" * 64}).encode(),
+        headers={"Content-Type": "application/json", "X-Hellen-Api": "1"},
+        method="PUT",
+    )
+    with urlopen(request, timeout=5) as response:
+        assert response.status == 200
+        written = json.load(response)
+    assert written["path"] == "notes.txt"
+    assert written["sha256"] == "c" * 64
+    assert written["created"] is False
 
 
 def test_readonly_and_unknown(ui: Any) -> None:

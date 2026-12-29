@@ -48,6 +48,7 @@ import {
   updateSessionNote,
   uploadBlob,
   updateRole,
+  writeWorkspaceFile,
 } from "../../hellen_ui/static/api.js";
 import {
   capabilityLabel,
@@ -1444,6 +1445,7 @@ test("workspace helpers handle entries, paths and errors", () => {
   assert.match(workspaceErrorMessage({ status: 413 }, "Workspace"), /413/);
   assert.match(workspaceErrorMessage({ status: 415 }, "Workspace"), /415/);
   assert.match(workspaceErrorMessage({ status: 503 }, "Workspace"), /503/);
+  assert.match(workspaceErrorMessage({ status: 409, code: "sha256_conflict" }, "Workspace"), /sha256_conflict/);
 });
 
 test("workspace API client lists and reads session workspace", async () => {
@@ -1460,6 +1462,7 @@ test("workspace API client lists and reads session workspace", async () => {
     await listWorkspace("s-1", "");
     await listWorkspace("s-1", "subdir");
     await readWorkspaceFile("s-1", "subdir/nested file.txt");
+    await writeWorkspaceFile("s-1", "subdir/nested file.txt", "new text", "a".repeat(64));
     assert.equal(calls[0].url, "/api/v1/sessions/s-1/workspace");
     assert.equal(calls[1].url, "/api/v1/sessions/s-1/workspace?path=subdir");
     assert.equal(
@@ -1467,6 +1470,11 @@ test("workspace API client lists and reads session workspace", async () => {
       "/api/v1/sessions/s-1/workspace/file?path=subdir%2Fnested+file.txt",
     );
     assert.equal(calls[0].options.method, "GET");
+    assert.equal(calls[3].url, "/api/v1/sessions/s-1/workspace/file?path=subdir%2Fnested+file.txt");
+    assert.equal(calls[3].options.method, "PUT");
+    const writeBody = JSON.parse(calls[3].options.body);
+    assert.equal(writeBody.content, "new text");
+    assert.equal(writeBody.expected_sha256, "a".repeat(64));
   } finally {
     globalThis.fetch = previousFetch;
   }

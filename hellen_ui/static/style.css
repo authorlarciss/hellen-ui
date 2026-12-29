@@ -1828,4 +1828,11 @@ body:not(.agent-mode) .params > .approval { display: none !important; }
   outline: none;
 }
 .editor-file-content:focus { box-shadow: none; border: 0; }
+.editor-file-head { flex-wrap: wrap; }
+.editor-file-head #editor-file-path { flex: 1 1 auto; overflow-wrap: anywhere; }
+.editor-file-head #editor-file-meta { flex: 0 1 auto; }
+.editor-file-head .pill { font-size: 9px; padding: 2px 7px; }
 .editor-file-head .meta { font-family: var(--mono); font-size: 10px; }
+.editor-new-file-field { flex: 0 1 150px !important; min-width: 120px !important; }
+.editor-file-content { cursor: text; }
+.editor-file-content::placeholder { color: var(--faint); }
