@@ -87,6 +87,25 @@ export async function readWorkspaceFile(sessionId, path) {
   );
 }
 
+export async function deleteWorkspaceFile(sessionId, path) {
+  const params = new URLSearchParams();
+  params.set("path", String(path ?? ""));
+  return request(
+    `/api/v1/sessions/${encodeURIComponent(sessionId)}/workspace/file?${params.toString()}`,
+    { method: "DELETE" },
+  );
+}
+
+export async function moveWorkspaceFile(sessionId, source, destination) {
+  return request(
+    `/api/v1/sessions/${encodeURIComponent(sessionId)}/workspace/move`,
+    {
+      method: "POST",
+      body: { source_path: source, destination_path: destination },
+    },
+  );
+}
+
 export async function writeWorkspaceFile(
   sessionId,
   path,

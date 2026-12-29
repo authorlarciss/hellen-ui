@@ -786,6 +786,30 @@ class FakeRuntime(BaseHTTPRequestHandler):
         if path == "/api/v1/entities":
             self._json(405, {"code": "readonly", "message": "archive readonly"})
             return
+        if path == "/api/v1/sessions/s-1/workspace/move":
+            source = str(body.get("source_path", ""))
+            destination = str(body.get("destination_path", ""))
+            if destination == "exists.txt":
+                self._json(
+                    409,
+                    {
+                        "code": "destination_exists",
+                        "message": "workspace destination already exists",
+                    },
+                )
+                return
+            self._json(
+                200,
+                {
+                    "session_id": "s-1",
+                    "root": "/work",
+                    "source": source,
+                    "destination": destination,
+                    "source_path": source,
+                    "destination_path": destination,
+                },
+            )
+            return
         if path == "/api/v1/sessions/s-1/shell-jobs/job-1/kill":
             self._json(200, {"id": "job-1", "job_id": "job-1", "status": "killed"})
             return
@@ -1092,6 +1116,19 @@ class FakeRuntime(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0"))
         body = json.loads(self.rfile.read(length) or b"{}")
         path = urlsplit(self.path).path
+        if path == "/api/v1/sessions/s-1/workspace/file":
+            query = parse_qs(urlsplit(self.path).query)
+            requested = (query.get("path") or [""])[0]
+            self._json(
+                200,
+                {
+                    "session_id": "s-1",
+                    "root": "/work",
+                    "path": requested,
+                    "deleted": True,
+                },
+            )
+            return
         if path == "/api/v1/archives/arc-1/entities/scoped-1":
             if body.get("expected_rev") != 1:
                 self._json(409, {"code": "entity_conflict", "message": "rev conflict"})
@@ -1983,6 +2020,36 @@ def test_workspace_proxy(ui: Any) -> None:
     assert written["path"] == "notes.txt"
     assert written["sha256"] == "c" * 64
     assert written["created"] is False
+
+    request = Request(
+        f"http://127.0.0.1:{port}/api/v1/sessions/s-1/workspace/file?path=old.txt",
+        data=b"{}",
+        headers={"Content-Type": "application/json", "X-Hellen-Api": "1"},
+        method="DELETE",
+    )
+    with urlopen(request, timeout=5) as response:
+        assert response.status == 200
+        deleted = json.load(response)
+    assert deleted["path"] == "old.txt"
+    assert deleted["deleted"] is True
+
+    status, _, body = post(
+        port,
+        "/api/v1/sessions/s-1/workspace/move",
+        {"source_path": "old.txt", "destination_path": "new.txt"},
+    )
+    assert status == 200
+    moved = json.loads(body)
+    assert moved["source_path"] == "old.txt"
+    assert moved["destination_path"] == "new.txt"
+
+    status, _, body = post(
+        port,
+        "/api/v1/sessions/s-1/workspace/move",
+        {"source_path": "old.txt", "destination_path": "exists.txt"},
+    )
+    assert status == 409
+    assert json.loads(body)["code"] == "destination_exists"
 
 
 def test_readonly_and_unknown(ui: Any) -> None:

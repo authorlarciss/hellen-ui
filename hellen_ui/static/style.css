@@ -1862,3 +1862,7 @@ body:not(.agent-mode) .params > .approval { display: none !important; }
 .archive-similar-hit:hover { border-color: var(--accent-line); }
 .archive-similar-id { font-family: var(--mono); font-size: 11px; overflow-wrap: anywhere; grid-column: 1 / -1; }
 .archive-similar-hit .meta { font-size: 10px; overflow-wrap: anywhere; }
+
+/* editor workspace selection/rename/delete */
+.workspace-entry[aria-selected="true"] { border-color: var(--accent); background: #101c29; }
+.editor-rename-field { flex: 0 1 170px !important; min-width: 130px !important; }

@@ -666,6 +666,17 @@ def test_stage_a_shell_wiring() -> None:
     assert "editor-new-name" in panels
     assert "editor-new-file" in panels
     assert "sha256_conflict" in panels
+    assert "deleteWorkspaceFile" in api_js and "deleteWorkspaceFile" in panels
+    assert "moveWorkspaceFile" in api_js and "moveWorkspaceFile" in panels
+    assert "deleteSelectedWorkspaceEntry" in panels
+    assert "renameSelectedWorkspaceEntry" in panels
+    assert "selectedEntry" in panels
+    assert "editor-rename-name" in panels
+    assert "editor-rename" in panels
+    assert "editor-delete-entry" in panels
+    assert "destination_exists" in panels
+    assert "renderEditorEntryActions" in panels
+    assert "workspace-entry[aria-selected" in read("style.css")
     assert "editor-body" in read("style.css")
     assert "editor-file-content" in read("style.css")
     assert "applyFilters" in panels

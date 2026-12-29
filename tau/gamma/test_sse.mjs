@@ -14,6 +14,7 @@ import {
   createSessionNote,
   deleteArchive,
   deleteArchiveEntity,
+  deleteWorkspaceFile,
   exportArchive,
   debounce,
   denyAgentApproval,
@@ -35,6 +36,7 @@ import {
   listSessionShellJobs,
   listWorkspace,
   mapStreamEvent,
+  moveWorkspaceFile,
   readWorkspaceFile,
   reviseSessionNote,
   refreshArchiveStats,
@@ -1484,6 +1486,8 @@ test("workspace helpers handle entries, paths and errors", () => {
   assert.match(workspaceErrorMessage({ status: 415 }, "Workspace"), /415/);
   assert.match(workspaceErrorMessage({ status: 503 }, "Workspace"), /503/);
   assert.match(workspaceErrorMessage({ status: 409, code: "sha256_conflict" }, "Workspace"), /sha256_conflict/);
+  assert.match(workspaceErrorMessage({ status: 409, code: "destination_exists" }, "Workspace"), /destination_exists/);
+  assert.match(workspaceErrorMessage({ status: 405 }, "Workspace"), /405/);
 });
 
 test("workspace API client lists and reads session workspace", async () => {
@@ -1501,6 +1505,8 @@ test("workspace API client lists and reads session workspace", async () => {
     await listWorkspace("s-1", "subdir");
     await readWorkspaceFile("s-1", "subdir/nested file.txt");
     await writeWorkspaceFile("s-1", "subdir/nested file.txt", "new text", "a".repeat(64));
+    await deleteWorkspaceFile("s-1", "old.txt");
+    await moveWorkspaceFile("s-1", "old.txt", "new.txt");
     assert.equal(calls[0].url, "/api/v1/sessions/s-1/workspace");
     assert.equal(calls[1].url, "/api/v1/sessions/s-1/workspace?path=subdir");
     assert.equal(
@@ -1513,6 +1519,14 @@ test("workspace API client lists and reads session workspace", async () => {
     const writeBody = JSON.parse(calls[3].options.body);
     assert.equal(writeBody.content, "new text");
     assert.equal(writeBody.expected_sha256, "a".repeat(64));
+    assert.equal(calls[4].url, "/api/v1/sessions/s-1/workspace/file?path=old.txt");
+    assert.equal(calls[4].options.method, "DELETE");
+    assert.equal(calls[5].url, "/api/v1/sessions/s-1/workspace/move");
+    assert.equal(calls[5].options.method, "POST");
+    assert.deepEqual(JSON.parse(calls[5].options.body), {
+      source_path: "old.txt",
+      destination_path: "new.txt",
+    });
   } finally {
     globalThis.fetch = previousFetch;
   }

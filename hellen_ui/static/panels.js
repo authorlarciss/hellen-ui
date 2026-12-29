@@ -14,6 +14,7 @@ import {
   debounce,
   deleteArchive,
   deleteArchiveEntity,
+  deleteWorkspaceFile,
   denyAgentApproval,
   exportArchive,
   getAgentApproval,
@@ -42,6 +43,7 @@ import {
   listSessionParticipants,
   listSessionShellJobs,
   listWorkspace,
+  moveWorkspaceFile,
   queueSessionInbox,
   readWorkspaceFile,
   refreshArchiveStats,
@@ -754,7 +756,9 @@ export function workspaceErrorMessage(problem, action = "Workspace") {
   if (status === 404 || code === "path_not_found" || code === "session_not_found" || code === "not_found") {
     return `${action}: не найдено (404)`;
   }
-  if (code === "sha256_conflict" || status === 409) return `${action}: sha256_conflict (409)`;
+  if (code === "sha256_conflict") return `${action}: sha256_conflict (409)`;
+  if (code === "destination_exists") return `${action}: destination_exists (409)`;
+  if (status === 409) return `${action}: конфликт (409)`;
   if (status === 413 || code === "file_too_large") return `${action}: файл слишком большой (413)`;
   if (status === 415 || code === "binary_file") return `${action}: бинарный/не-UTF-8 файл (415)`;
   if (status === 503 || code === "workspace_unavailable" || code === "sessions_unavailable") {
@@ -762,6 +766,9 @@ export function workspaceErrorMessage(problem, action = "Workspace") {
   }
   if (status === 400 || code === "bad_request" || code === "invalid_path" || code === "workspace_root_invalid") {
     return `${action}: ошибка валидации (400)`;
+  }
+  if (status === 405 || code === "method_not_allowed") {
+    return `${action}: метод не поддерживается (405)`;
   }
   return `${action}: ${problem?.message ?? problem}`;
 }
@@ -2289,6 +2296,7 @@ export class EditorPanel extends Panel {
     this.path = ".";
     this.entries = [];
     this.file = null;
+    this.selectedEntry = null;
     this.savedContent = "";
     this.fileDirty = false;
     this.saving = false;
@@ -2320,6 +2328,11 @@ export class EditorPanel extends Panel {
           <input id="editor-new-name" autocomplete="off" placeholder="name.txt">
         </label>
         <button type="button" id="editor-new-file" class="ghost small">New file</button>
+        <label class="field editor-rename-field">Rename
+          <input id="editor-rename-name" autocomplete="off" placeholder="new name or path">
+        </label>
+        <button type="button" id="editor-rename" class="ghost small" disabled>Rename</button>
+        <button type="button" id="editor-delete-entry" class="ghost small" disabled>Delete</button>
         <span id="editor-path" class="meta">.</span>
       </div>
       <div class="editor-body">
@@ -2358,6 +2371,12 @@ export class EditorPanel extends Panel {
     });
     this.root.querySelector("#editor-new-file")?.addEventListener("click", () => {
       void this.createWorkspaceFile();
+    });
+    this.root.querySelector("#editor-rename")?.addEventListener("click", () => {
+      void this.renameSelectedWorkspaceEntry();
+    });
+    this.root.querySelector("#editor-delete-entry")?.addEventListener("click", () => {
+      void this.deleteSelectedWorkspaceEntry();
     });
     this.root.querySelector("#editor-file-content")?.addEventListener("keydown", (event) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
@@ -2440,10 +2459,12 @@ export class EditorPanel extends Panel {
     if (select) select.value = this.sessionId;
     this.path = ".";
     this.file = null;
+    this.selectedEntry = null;
     this.savedContent = "";
     this.fileDirty = false;
     this.saving = false;
     this.workspaceAvailable = true;
+    this.renderEditorEntryActions();
     const merged = this.sessions.find((item) => item.id === this.sessionId);
     this.workspaceRoot = merged?.cwd ?? this.workspaceRoot;
     await this.loadWorkspace(".");
@@ -2534,6 +2555,7 @@ export class EditorPanel extends Panel {
     }
     const newFile = this.root?.querySelector("#editor-new-file");
     if (newFile) newFile.disabled = !this.sessionId || this.saving;
+    this.renderEditorEntryActions();
   }
 
   renderEditorFileMeta() {
@@ -2623,6 +2645,137 @@ export class EditorPanel extends Panel {
     }
   }
 
+  selectWorkspaceEntry(entry, path) {
+    this.selectedEntry = { ...entry, path };
+    const input = this.root?.querySelector("#editor-rename-name");
+    if (input) input.value = entry.name;
+    this.renderEditorEntryActions();
+    for (const row of this.root?.querySelectorAll(".workspace-entry") ?? []) {
+      row.setAttribute("aria-selected", String(row.dataset.entryPath === path));
+    }
+  }
+
+  renderEditorEntryActions() {
+    const entry = this.selectedEntry;
+    const input = this.root?.querySelector("#editor-rename-name");
+    const rename = this.root?.querySelector("#editor-rename");
+    const remove = this.root?.querySelector("#editor-delete-entry");
+    const disabled = !this.sessionId || !entry || this.saving;
+    if (rename) rename.disabled = disabled;
+    if (remove) remove.disabled = disabled || entry?.type !== "file";
+    if (input) input.disabled = disabled;
+  }
+
+  discardDirtyForPath(path) {
+    if (!this.fileDirty || !this.file?.path) return "";
+    const openPath = this.file.path;
+    if (openPath !== path && !openPath.startsWith(`${path}/`)) return "";
+    const warning = `Несохранённые изменения в ${openPath} сброшены`;
+    const area = this.root?.querySelector("#editor-file-content");
+    this.savedContent = area?.value ?? this.savedContent;
+    this.fileDirty = false;
+    this.renderEditorDirty();
+    return warning;
+  }
+
+  async deleteSelectedWorkspaceEntry() {
+    const entry = this.selectedEntry;
+    if (!entry?.path || this.saving) return;
+    if (entry.type !== "file") {
+      this.showEditorError("Delete: удаление папок не поддерживается");
+      return;
+    }
+    const path = entry.path;
+    const wasOpen = this.file?.path === path;
+    const warning = this.discardDirtyForPath(path);
+    this.saving = true;
+    this.renderEditorEntryActions();
+    this.showEditorError("");
+    try {
+      await deleteWorkspaceFile(this.sessionId, path);
+      if (wasOpen) {
+        this.file = null;
+        this.savedContent = "";
+        this.fileDirty = false;
+        const area = this.root?.querySelector("#editor-file-content");
+        if (area) area.value = "";
+      }
+      this.selectedEntry = null;
+      await this.loadWorkspace(this.path);
+      this.saving = false;
+      this.status = "ready";
+      this.renderEditorEntryActions();
+      this.renderEditorFileMeta();
+      this.renderEditorContext();
+      this.context?.status?.(`Файл ${path} удалён`);
+      if (warning) this.showEditorError(warning);
+    } catch (problem) {
+      this.saving = false;
+      this.status = "error";
+      this.showEditorError(workspaceErrorMessage(problem, "Удаление файла"));
+      this.renderEditorEntryActions();
+      this.renderEditorContext();
+    }
+  }
+
+  async renameSelectedWorkspaceEntry() {
+    const entry = this.selectedEntry;
+    if (!entry?.path || this.saving) return;
+    const input = this.root?.querySelector("#editor-rename-name");
+    const value = input?.value.trim() ?? "";
+    if (!value) {
+      this.showEditorError("Rename: новое имя или путь обязательны");
+      return;
+    }
+    const source = entry.path;
+    const destination = value.includes("/")
+      ? value.replace(/^\/+/, "")
+      : workspaceEntryPath(parentWorkspacePath(source), value);
+    if (!destination || destination === source) {
+      this.showEditorError("Rename: путь не изменился");
+      return;
+    }
+    const wasOpen = this.file?.path === source;
+    const warning = this.discardDirtyForPath(source);
+    this.saving = true;
+    this.renderEditorEntryActions();
+    this.showEditorError("");
+    try {
+      await moveWorkspaceFile(this.sessionId, source, destination);
+      const movedInside =
+        this.path === source || this.path.startsWith(`${source}/`);
+      const nextPath = movedInside ? parentWorkspacePath(destination) : this.path;
+      this.selectedEntry = {
+        ...entry,
+        name: destination.split("/").pop() || destination,
+        path: destination,
+      };
+      if (input) input.value = this.selectedEntry.name;
+      await this.loadWorkspace(nextPath);
+      if (wasOpen) {
+        await this.openWorkspaceFile(destination);
+      } else if (this.file?.path?.startsWith(`${source}/`)) {
+        this.file = {
+          ...this.file,
+          path: `${destination}${this.file.path.slice(source.length)}`,
+        };
+        this.renderEditorFileMeta();
+      }
+      this.saving = false;
+      this.status = "saved";
+      this.renderEditorEntryActions();
+      this.renderEditorContext();
+      this.context?.status?.(`${source} → ${destination}`);
+      if (warning) this.showEditorError(warning);
+    } catch (problem) {
+      this.saving = false;
+      this.status = "error";
+      this.showEditorError(workspaceErrorMessage(problem, "Переименование"));
+      this.renderEditorEntryActions();
+      this.renderEditorContext();
+    }
+  }
+
   renderWorkspace() {
     const box = this.root?.querySelector("#editor-workspace-list");
     if (!box) return;
@@ -2633,6 +2786,7 @@ export class EditorPanel extends Panel {
     if (pathEl) pathEl.textContent = this.path || ".";
     const up = this.root?.querySelector("#editor-up");
     if (up) up.disabled = !this.sessionId || this.path === ".";
+    this.renderEditorEntryActions();
     const rootPill = this.root?.querySelector("#editor-root-pill");
     if (rootPill) rootPill.textContent = this.workspaceRoot || "—";
     if (!this.file) {
@@ -2669,6 +2823,9 @@ export class EditorPanel extends Panel {
       row.type = "button";
       row.className = `workspace-entry ${entry.type}${entry.readable ? "" : " unreadable"}`;
       row.dataset.entryName = entry.name;
+      const entryPath = workspaceEntryPath(this.path, entry.name);
+      row.dataset.entryPath = entryPath;
+      row.setAttribute("aria-selected", String(this.selectedEntry?.path === entryPath));
       row.disabled = !entry.readable;
       row.title = `${entry.type} · readable: ${entry.readable}`;
       const name = document.createElement("span");
@@ -2686,7 +2843,8 @@ export class EditorPanel extends Panel {
       row.append(name, type, size, readable);
       if (entry.readable) {
         row.addEventListener("click", () => {
-          const target = workspaceEntryPath(this.path, entry.name);
+          const target = entryPath;
+          this.selectWorkspaceEntry(entry, target);
           if (entry.type === "dir") void this.loadWorkspace(target);
           else if (entry.type === "file" || entry.type === "symlink") {
             void this.openWorkspaceFile(target);
