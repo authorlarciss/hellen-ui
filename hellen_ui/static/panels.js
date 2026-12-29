@@ -2353,6 +2353,10 @@ export class EditorPanel extends Panel {
       this.showEditorError("New file: имя обязательно");
       return;
     }
+    if (this.entries.some((entry) => entry.name === name)) {
+      this.showEditorError(`New file: ${name} уже существует`);
+      return;
+    }
     const target = workspaceEntryPath(this.path, name);
     this.saving = true;
     this.renderEditorDirty();
