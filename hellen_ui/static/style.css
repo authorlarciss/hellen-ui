@@ -1722,3 +1722,8 @@ body:not(.agent-mode) .params > .approval { display: none !important; }
 .archive-catalog-editor .field-grid { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
 .archive-catalog-create .field-grid { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
 .archive-catalog-section .error { margin: 0; }
+
+/* archive entity restore action */
+.archive-card-wrap { display: grid; gap: 4px; min-width: 0; }
+.archive-card-wrap .archive-card { width: 100%; }
+.archive-entity-restore { justify-self: start; }

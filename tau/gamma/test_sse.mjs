@@ -32,6 +32,7 @@ import {
   listSessionShellJobs,
   mapStreamEvent,
   reviseSessionNote,
+  restoreArchiveEntity,
   queueSessionInbox,
   restoreArchive,
   normalizeRuntimeEvent,
@@ -1360,6 +1361,7 @@ test("archives API client list/get/create/update/delete/restore/stats", async ()
       limit: 10,
       offset: 20,
     });
+    await restoreArchiveEntity("arc-1", "entity-1", 5);
     assert.equal(
       calls[0].url,
       "/api/v1/archives?owner=alice&status=archived&favorite=true&title=alpha&sort_by=title&order=asc&limit=10&offset=20",
@@ -1383,6 +1385,12 @@ test("archives API client list/get/create/update/delete/restore/stats", async ()
       calls[7].url,
       "/api/v1/archives/arc-1/entities?kind=session&q=needle&include_deleted=true&limit=10&offset=20",
     );
+    assert.equal(
+      calls[8].url,
+      "/api/v1/archives/arc-1/entities/entity-1/restore",
+    );
+    assert.equal(calls[8].options.method, "POST");
+    assert.equal(JSON.parse(calls[8].options.body).expected_rev, 5);
   } finally {
     globalThis.fetch = previousFetch;
   }

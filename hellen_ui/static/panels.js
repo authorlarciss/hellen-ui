@@ -40,6 +40,7 @@ import {
   listSessionShellJobs,
   queueSessionInbox,
   restoreArchive,
+  restoreArchiveEntity,
   reviseSessionNote,
   setAgentLineTip,
   streamAgentMessage,
@@ -1751,9 +1752,70 @@ export class ArchivePanel extends Panel {
     article.addEventListener("click", () => {
       void this.select(entity);
     });
-    return article;
+    const wrapper = document.createElement("div");
+    wrapper.className = "archive-card-wrap";
+    wrapper.append(article);
+    if (entity.deleted && this.currentArchiveId) {
+      const restore = document.createElement("button");
+      restore.type = "button";
+      restore.className = "ghost small archive-entity-restore";
+      restore.dataset.entityId = entity.id;
+      restore.textContent = "Restore";
+      restore.title = `Восстановить объект ${entity.id}`;
+      restore.addEventListener("click", () => {
+        void this.restoreObject(entity);
+      });
+      wrapper.append(restore);
+    }
+    return wrapper;
   }
 
+  showArchiveError(message) {
+    const error = this.root?.querySelector("#archive-error");
+    if (!error) return;
+    error.hidden = message === "";
+    error.textContent = message;
+  }
+
+  async restoreObject(entity) {
+    const archiveId =
+      this.currentArchiveId ??
+      this.selectedArchive?.archive_id ??
+      entity.archive_id;
+    if (!archiveId || !entity?.id) return;
+    const expectedRev = Number.isInteger(entity.rev) ? entity.rev : null;
+    this.showArchiveError("");
+    try {
+      const payload = await restoreArchiveEntity(archiveId, entity.id, expectedRev);
+      const restored = payload?.entity ?? payload;
+      this.context?.status?.(`объект ${entity.id} восстановлен`);
+      const wasSelected = this.selected?.id === entity.id;
+      await this.loadObjectList();
+      if (wasSelected) {
+        this.selected = { ...entity, ...restored, deleted: false };
+        this.selectedDetail = restored;
+        this.renderContextPanel();
+        this.refreshDetailAfterRestore(restored);
+      }
+    } catch (problem) {
+      const message = archiveErrorMessage(problem, `Restore ${entity.id}`);
+      if (problem?.status === 409) await this.loadObjectList();
+      this.showArchiveError(message);
+    }
+  }
+
+  refreshDetailAfterRestore(restored) {
+    const detail = this.root?.querySelector("#archive-detail");
+    if (!detail) return;
+    const dl = detail.querySelector("dl");
+    if (!dl) return;
+    dl.replaceChildren();
+    dl.append(this.row("rev", String(restored.rev ?? "—")));
+    if (restored.deleted !== undefined) dl.append(this.row("deleted", String(Boolean(restored.deleted))));
+    for (const [axis, values] of Object.entries(restored.facets ?? {})) {
+      dl.append(this.row(axis, values.map(facetValue).join(", ")));
+    }
+  }
   closeDetail() {
     this.selected = null;
     this.selectedDetail = null;

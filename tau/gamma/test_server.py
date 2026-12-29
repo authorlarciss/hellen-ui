@@ -614,6 +614,18 @@ class FakeRuntime(BaseHTTPRequestHandler):
             )
             self._stream(payload)
             return
+        if path == "/api/v1/archives/arc-1/entities/scoped-deleted/restore":
+            entity = {
+                "id": "scoped-deleted",
+                "kind": "hellen.session",
+                "archive_id": "arc-1",
+                "rev": 4,
+                "deleted": False,
+                "updated_at": "2026-12-26T00:00:06+00:00",
+                "facets": {"text": [{"kind": "text", "value": "restored"}]},
+            }
+            self._json(200, {**entity, "entity": dict(entity)})
+            return
         if path == "/api/v1/archives":
             archive_id = str(body.get("archive_id", "")).strip()
             if not archive_id:
@@ -1624,6 +1636,17 @@ def test_archives_catalog_proxy(ui: Any) -> None:
         assert response.status == 200
         deleted = json.load(response)
     assert deleted["status"] == "deleted"
+
+    status, _, body = post(
+        port,
+        "/api/v1/archives/arc-1/entities/scoped-deleted/restore",
+        {"expected_rev": 3},
+    )
+    assert status == 200
+    restored_entity = json.loads(body)
+    assert restored_entity["id"] == "scoped-deleted"
+    assert restored_entity["archive_id"] == "arc-1"
+    assert restored_entity["deleted"] is False
 
     status, _, body = post(
         port,

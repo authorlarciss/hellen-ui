@@ -144,6 +144,15 @@ export async function restoreArchive(archiveId, expectedRev) {
   });
 }
 
+export async function restoreArchiveEntity(archiveId, entityId, expectedRev = null) {
+  const body = {};
+  if (Number.isInteger(expectedRev) && expectedRev >= 0) body.expected_rev = expectedRev;
+  return request(
+    `/api/v1/archives/${encodeURIComponent(archiveId)}/entities/${encodeURIComponent(entityId)}/restore`,
+    { method: "POST", body },
+  );
+}
+
 export async function updateArchiveStats(archiveId, stats) {
   return request(`/api/v1/archives/${encodeURIComponent(archiveId)}/stats`, {
     method: "PATCH",
