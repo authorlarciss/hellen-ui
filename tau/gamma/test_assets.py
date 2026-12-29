@@ -614,6 +614,14 @@ def test_stage_a_shell_wiring() -> None:
     assert "createObjectURL" in panels
     assert "archive_not_empty" in panels
     assert "archive_bundle_error" in panels
+    assert "getEntityGraph" in api_js and "getEntityGraph" in panels
+    assert "loadEntityGraph" in panels
+    assert "renderEntityGraph" in panels
+    assert "openGraphEntity" in panels
+    assert "archive-graph" in panels
+    assert "archive-graph-ref" in panels
+    assert "Graph · parents:" in panels
+    assert "archive-graph" in read("style.css")
     assert "archive_empty" in panels
     assert "expected_rev" in panels
     assert "normalizeArchives" in panels

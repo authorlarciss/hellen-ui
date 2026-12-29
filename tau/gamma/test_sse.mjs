@@ -20,6 +20,7 @@ import {
   denyAgentApproval,
   getAgentApproval,
   getArchive,
+  getEntityGraph,
   getModelSettings,
   getSessionShellJobOutput,
   importArchive,
@@ -1347,6 +1348,7 @@ test("archive catalog helpers normalize cards and errors", () => {
   assert.match(archiveErrorMessage({ status: 409, code: "archive_not_empty" }, "Архив"), /archive_not_empty/);
   assert.match(archiveErrorMessage({ status: 400, code: "archive_bundle_error" }, "Архив"), /archive_bundle_error/);
   assert.match(archiveErrorMessage({ status: 413 }, "Архив"), /413/);
+  assert.match(archiveErrorMessage({ status: 405 }, "Архив"), /405/);
   const hits = normalizeSimilarHits({
     hits: [
       { id: "e-2", archive_id: "arc-1", score: 0.8 },
@@ -1404,6 +1406,7 @@ test("archives API client list/get/create/update/delete/restore/stats", async ()
     await similarArchiveEntities("arc-1", "entity-1", { k: 10, excludeSource: true });
     await exportArchive("arc-1");
     await importArchive({ format: "hellen.archive.bundle", entities: [] }, "arc-2");
+    await getEntityGraph("arc-1", "entity-1");
     assert.equal(
       calls[0].url,
       "/api/v1/archives?owner=alice&status=archived&favorite=true&title=alpha&sort_by=title&order=asc&limit=10&offset=20",
@@ -1454,6 +1457,8 @@ test("archives API client list/get/create/update/delete/restore/stats", async ()
       bundle: { format: "hellen.archive.bundle", entities: [] },
       target_archive_id: "arc-2",
     });
+    assert.equal(calls[14].url, "/api/v1/archives/arc-1/entities/entity-1/graph");
+    assert.equal(calls[14].options.method, "GET");
   } finally {
     globalThis.fetch = previousFetch;
   }

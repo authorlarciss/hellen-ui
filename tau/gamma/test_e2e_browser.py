@@ -142,6 +142,12 @@ def test_archive_entity_detail_delete_restore_and_similar(browser: GeckoDriver, 
     browser.wait_for("document.querySelector('#archive-detail-restore') !== null")
     assert browser.execute(_click_js("#archive-detail-restore")) is True
     browser.wait_for("document.querySelector('#archive-detail-delete') !== null")
+    browser.wait_for(
+        "document.querySelector('#archive-graph')?.textContent?.includes('parents: 1')"
+    )
+    browser.wait_for(
+        "document.querySelector('#archive-graph')?.textContent?.includes('children: 1')"
+    )
     assert browser.execute(_click_js("#archive-similar")) is True
     browser.wait_for("document.querySelectorAll('.archive-similar-hit').length > 0")
     hits = browser.execute(

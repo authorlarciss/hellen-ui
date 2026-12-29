@@ -218,6 +218,12 @@ export async function importArchive(bundle, targetArchiveId) {
   });
 }
 
+export async function getEntityGraph(archiveId, entityId) {
+  return request(
+    `/api/v1/archives/${encodeURIComponent(archiveId)}/entities/${encodeURIComponent(entityId)}/graph`,
+  );
+}
+
 export async function similarArchiveEntities(
   archiveId,
   entityId,

@@ -221,6 +221,45 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 },
             )
             return
+        if path == "/api/v1/archives/arc-1/entities/scoped-1/graph":
+            ref_parent = "hellen://archive/arc-1/entity/scoped-ref"
+            ref_child = "hellen://archive/arc-1/entity/scoped-2"
+            self._json(
+                200,
+                {
+                    "archive_id": "arc-1",
+                    "id": "scoped-1",
+                    "entity_id": "scoped-1",
+                    "kind": "hellen.session",
+                    "object_ref": "hellen://archive/arc-1/entity/scoped-1",
+                    "ref": "hellen://archive/arc-1/entity/scoped-1",
+                    "parents": [
+                        {
+                            "id": "scoped-ref",
+                            "kind": "hellen.session",
+                            "archive_id": "arc-1",
+                            "object_ref": ref_parent,
+                            "ref": ref_parent,
+                        }
+                    ],
+                    "children": [
+                        {
+                            "id": "scoped-2",
+                            "kind": "hellen.session",
+                            "archive_id": "arc-1",
+                            "rev": 1,
+                            "deleted": False,
+                            "object_ref": ref_child,
+                            "ref": ref_child,
+                            "facets": {},
+                        }
+                    ],
+                    "parent_count": 1,
+                    "children_count": 1,
+                    "counts": {"parents": 1, "children": 1},
+                },
+            )
+            return
         if path == "/api/v1/archives/arc-1/entities":
             deleted = "scoped-1" in FakeRuntime.archive_deleted
             self._json(

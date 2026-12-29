@@ -23,6 +23,7 @@ import {
   getAgentSession,
   getAgentSteps,
   getAgentTurns,
+  getEntityGraph,
   getEntity,
   getModelSettings,
   getSessionShellJobOutput,
@@ -703,6 +704,9 @@ export function archiveErrorMessage(problem, action = "Архив") {
   if (code === "archive_bundle_error") return `${action}: archive_bundle_error (400)`;
   if (status === 400 || code === "bad_request") return `${action}: ошибка валидации (400)`;
   if (status === 413) return `${action}: слишком большой запрос (413)`;
+  if (status === 405 || code === "method_not_allowed") {
+    return `${action}: метод не поддерживается (405)`;
+  }
   if (status === 503 || code === "archives_unavailable") return `${action}: недоступно (503)`;
   return `${action}: ${problem?.message ?? problem}`;
 }
@@ -932,6 +936,7 @@ export class ArchivePanel extends Panel {
     this.selectedDetail = null;
     this.total = null;
     this.currentArchiveId = null;
+    this.archiveEntities = [];
     this.entitiesSeq = 0;
     this.archiveCatalog = [];
     this.archiveCatalogSeq = 0;
@@ -952,6 +957,10 @@ export class ArchivePanel extends Panel {
     this.similarResults = [];
     this.similarError = "";
     this.similarLoading = false;
+    this.entityGraph = null;
+    this.entityGraphError = "";
+    this.entityGraphLoading = false;
+    this.graphSeq = 0;
     this.dirty = false;
     this.railRoot = null;
     this.scheduleReload = debounce(() => {
@@ -1321,6 +1330,7 @@ export class ArchivePanel extends Panel {
       }
       this.renderContextPanel();
       const cards = payload.entities ?? [];
+      this.archiveEntities = cards;
       list.replaceChildren();
       if (cards.length === 0) {
         const empty = document.createElement("p");
@@ -2083,6 +2093,10 @@ export class ArchivePanel extends Panel {
     this.selectedDetail = null;
     this.similarResults = [];
     this.similarError = "";
+    this.entityGraph = null;
+    this.entityGraphError = "";
+    this.entityGraphLoading = false;
+    this.graphSeq += 1;
     const hadArchive = Boolean(this.selectedArchive);
     const scopedSelection = keepArchive || hadArchive || Boolean(this.currentArchiveId);
     if (!keepArchive) this.selectedArchive = null;
@@ -2165,6 +2179,14 @@ export class ArchivePanel extends Panel {
     similarBox.hidden = true;
     detail.append(similarBox);
 
+    let graphBox = null;
+    if (scopedSelection && !entity.deleted) {
+      graphBox = document.createElement("div");
+      graphBox.id = "archive-graph";
+      graphBox.className = "archive-graph";
+      detail.append(graphBox);
+    }
+
     try {
       const scoped = scopedSelection || (entity.archive_id && this.currentArchiveId);
       const full = scoped ? entity : await getEntity(entity.id);
@@ -2181,13 +2203,140 @@ export class ArchivePanel extends Panel {
         list.append(this.row(axis, (Array.isArray(values) ? values : []).map(facetValue).join(", ")));
       }
       detail.append(list);
+      if (graphBox) void this.loadEntityGraph(entity, graphBox);
     } catch (problem) {
       const error = document.createElement("p");
       error.className = "error";
       error.textContent = problem.message ?? String(problem);
       detail.append(error);
       this.renderContextPanel();
+      if (graphBox) void this.loadEntityGraph(entity, graphBox);
     }
+  }
+
+  async loadEntityGraph(entity, box = null) {
+    const archiveId =
+      this.currentArchiveId ??
+      this.selectedArchive?.archive_id ??
+      entity?.archive_id;
+    if (!archiveId || !entity?.id) return;
+    const targetBox = box ?? this.root?.querySelector("#archive-graph");
+    if (!targetBox) return;
+    const seq = ++this.graphSeq;
+    this.entityGraphLoading = true;
+    this.entityGraphError = "";
+    this.entityGraph = null;
+    this.renderEntityGraph(targetBox, entity);
+    try {
+      const payload = await getEntityGraph(archiveId, entity.id);
+      if (seq !== this.graphSeq || this.selected?.id !== entity.id) return;
+      this.entityGraph = payload ?? {};
+      this.entityGraphLoading = false;
+    } catch (problem) {
+      if (seq !== this.graphSeq) return;
+      this.entityGraphLoading = false;
+      this.entityGraphError = archiveErrorMessage(problem, "Graph");
+    }
+    this.renderEntityGraph(targetBox, entity);
+  }
+
+  renderEntityGraph(box, entity) {
+    if (!box) return;
+    box.replaceChildren();
+    const head = document.createElement("div");
+    head.className = "meta";
+    const graph = this.entityGraph;
+    if (this.entityGraphLoading) {
+      head.textContent = "Graph · загрузка…";
+      box.append(head);
+      return;
+    }
+    if (this.entityGraphError) {
+      head.textContent = "Graph";
+      box.append(head);
+      const error = document.createElement("p");
+      error.className = "error";
+      error.textContent = this.entityGraphError;
+      box.append(error);
+      return;
+    }
+    const parents = Array.isArray(graph?.parents) ? graph.parents : [];
+    const children = Array.isArray(graph?.children) ? graph.children : [];
+    const parentCount = graph?.counts?.parents ?? graph?.parent_count ?? parents.length;
+    const childCount = graph?.counts?.children ?? graph?.children_count ?? children.length;
+    head.textContent = `Graph · parents: ${parentCount} · children: ${childCount}`;
+    box.append(head);
+    const addList = (title, items) => {
+      const label = document.createElement("div");
+      label.className = "meta";
+      label.textContent = `${title} (${items.length})`;
+      box.append(label);
+      if (items.length === 0) {
+        const empty = document.createElement("p");
+        empty.className = "muted";
+        empty.textContent = "—";
+        box.append(empty);
+        return;
+      }
+      for (const ref of items) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "archive-graph-ref";
+        button.dataset.entityId = ref.id ?? "";
+        button.dataset.archiveId = ref.archive_id ?? "";
+        const canonical = ref.object_ref ?? ref.ref ?? "—";
+        const id = document.createElement("span");
+        id.className = "archive-graph-id";
+        id.textContent = ref.id ?? "—";
+        const refLine = document.createElement("span");
+        refLine.className = "meta";
+        refLine.textContent = `${canonical} · archive: ${ref.archive_id ?? "—"}`;
+        if (canonical !== "—") button.title = canonical;
+        button.append(id, refLine);
+        button.addEventListener("click", () => {
+          void this.openGraphEntity(ref);
+        });
+        box.append(button);
+      }
+    };
+    addList("parents", parents);
+    addList("children", children);
+  }
+
+  async openGraphEntity(ref) {
+    if (!ref?.id) return;
+    const archiveId =
+      ref.archive_id ??
+      this.currentArchiveId ??
+      this.selectedArchive?.archive_id ??
+      ref.entity?.archive_id;
+    if (!archiveId) return;
+    let entity = (this.archiveEntities ?? []).find(
+      (item) => item.id === ref.id && (!item.archive_id || item.archive_id === archiveId),
+    ) ?? null;
+    if (!entity) {
+      try {
+        const payload = await listArchiveEntities(archiveId, {
+          q: ref.id,
+          limit: 50,
+          includeDeleted: true,
+        });
+        entity = (payload?.entities ?? []).find((item) => item.id === ref.id) ?? null;
+      } catch {
+        entity = null;
+      }
+    }
+    if (!entity) {
+      this.showArchiveError(`Graph: объект ${ref.id} не найден в архиве ${archiveId}`);
+      return;
+    }
+    await this.select(
+      {
+        ...entity,
+        archive_id: entity.archive_id ?? archiveId,
+      },
+      { keepArchive: true },
+    );
   }
 
   async findSimilarObjects(entity) {
@@ -2272,7 +2421,7 @@ export class ArchivePanel extends Panel {
   async openSimilarHit(hit) {
     if (!hit?.id) return;
     const archiveId = hit.archive_id ?? this.currentArchiveId ?? this.selectedArchive?.archive_id;
-    let entity = this.entries.find((item) => item.id === hit.id) ?? null;
+    let entity = (this.archiveEntities ?? []).find((item) => item.id === hit.id) ?? null;
     if (!entity && archiveId) {
       try {
         const payload = await listArchiveEntities(archiveId, {
