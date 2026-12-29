@@ -217,3 +217,108 @@ def test_editor_edit_save_and_sha_conflict_reload(browser: GeckoDriver, ui: Any)
     )
     browser.wait_for("document.querySelector('#editor-file-content')?.value === 'edited by e2e'")
     browser.wait_for("document.querySelector('#editor-file-dirty')?.hidden === true")
+
+
+def test_editor_rename_and_delete(browser: GeckoDriver, ui: Any) -> None:
+    _open_app(browser, ui)
+    assert browser.execute(_click_js('[data-mode="editor"]')) is True
+    browser.wait_for("document.querySelector('#editor-session')?.options?.length > 0")
+    browser.wait_for(
+        "document.querySelector('.workspace-entry[data-entry-name=\"notes.txt\"]') !== null"
+    )
+    assert browser.execute(_click_js('.workspace-entry[data-entry-name="notes.txt"]')) is True
+    browser.wait_for("document.querySelector('#editor-file-content')?.value?.includes('Hello')")
+
+    assert (
+        browser.execute(
+            "const input = document.querySelector('#editor-rename-name');"
+            "if (!input) return false; input.value = 'renamed.txt';"
+            "input.dispatchEvent(new Event('input', { bubbles: true })); return true;"
+        )
+        is True
+    )
+    assert browser.execute(_click_js("#editor-rename")) is True
+    browser.wait_for(
+        "document.querySelector('#editor-file-path')?.textContent?.includes('renamed.txt')"
+    )
+    browser.wait_for(
+        "document.querySelector('.workspace-entry[data-entry-name=\"renamed.txt\"]') !== null"
+    )
+    browser.wait_for(
+        "document.querySelector('.workspace-entry[data-entry-name=\"notes.txt\"]') === null"
+    )
+
+    browser.wait_for("document.querySelector('#editor-delete-entry')?.disabled === false")
+    assert browser.execute(_click_js("#editor-delete-entry")) is True
+    browser.wait_for(
+        "document.querySelector('.workspace-entry[data-entry-name=\"renamed.txt\"]') === null"
+    )
+    browser.wait_for(
+        "document.querySelector('#editor-file-path')?.textContent === 'файл не открыт'"
+    )
+
+
+def test_archive_stats_refresh_button(browser: GeckoDriver, ui: Any) -> None:
+    _open_app(browser, ui)
+    assert browser.execute(_click_js('[data-mode="archive"]')) is True
+    browser.wait_for("document.querySelectorAll('.archive-catalog-card').length > 0")
+    assert browser.execute(_click_js(".archive-catalog-card")) is True
+    browser.wait_for("document.querySelector('#archive-catalog-editor')?.hidden === false")
+    browser.execute(
+        "const details = document.querySelector('.archive-stats-wrap');"
+        "if (details) details.open = true; return Boolean(details);"
+    )
+    assert browser.execute(_click_js("#archive-stats-refresh")) is True
+    browser.wait_for("document.querySelector('#archive-context')?.textContent?.includes('9')")
+
+
+def test_archive_import_form_success_and_error(
+    browser: GeckoDriver,
+    ui: Any,
+    tmp_path: Any,
+) -> None:
+    _open_app(browser, ui)
+    assert browser.execute(_click_js('[data-mode="archive"]')) is True
+    browser.wait_for("document.querySelectorAll('.archive-catalog-card').length > 0")
+    bundle_path = tmp_path / "bundle.json"
+    bundle_path.write_text(
+        '{"format":"hellen.archive.bundle","version":1,"archive_id":"arc-1",'
+        '"entities":[],"artifacts":[]}',
+        encoding="utf-8",
+    )
+    element_id = browser.find_element("#archive-import-file")
+    browser.send_keys(element_id, str(bundle_path))
+    assert (
+        browser.execute(
+            "const input = document.querySelector('#archive-import-target');"
+            "if (!input) return false; input.value = 'busy'; return true;"
+        )
+        is True
+    )
+    assert (
+        browser.execute(
+            "const form = document.querySelector('#archive-import-form');"
+            "if (!form) return false; form.requestSubmit(); return true;"
+        )
+        is True
+    )
+    browser.wait_for(
+        "document.querySelector('#archive-catalog-error')?.textContent?.includes('archive_not_empty')"
+    )
+    assert (
+        browser.execute(
+            "const input = document.querySelector('#archive-import-target');"
+            "if (!input) return false; input.value = 'arc-imported'; return true;"
+        )
+        is True
+    )
+    assert (
+        browser.execute(
+            "const form = document.querySelector('#archive-import-form');"
+            "if (!form) return false; form.requestSubmit(); return true;"
+        )
+        is True
+    )
+    browser.wait_for(
+        "document.querySelector('#archive-editor-title')?.textContent?.includes('Imported archive')"
+    )

@@ -23,6 +23,26 @@ def ui() -> Any:
     FakeRuntime.workspace_content = "Hello\nмир\n"
     FakeRuntime.workspace_sha = "b" * 64
     FakeRuntime.workspace_conflict_next = False
+    FakeRuntime.archive_card = {
+        "archive_id": "arc-1",
+        "id": "arc-1",
+        "title": "Alpha archive",
+        "primary_type_id": "hellen.session",
+        "type_id": "hellen.session",
+        "status": "active",
+        "owner": "alice",
+        "tags": ["work", "notes"],
+        "favorite": True,
+        "object_count": 3,
+        "storage_bytes": 2048,
+        "updated_at": "2026-12-26T00:00:00+00:00",
+        "rev": 2,
+    }
+    FakeRuntime.workspace_entries = [
+        {"name": "notes.txt", "type": "file", "size": 12, "readable": True},
+        {"name": "subdir", "type": "dir", "size": None, "readable": True},
+        {"name": "escape.txt", "type": "symlink", "size": None, "readable": False},
+    ]
     runtime = ThreadingHTTPServer(("127.0.0.1", 0), FakeRuntime)
     threads = [start(runtime)]
     app = build_app(

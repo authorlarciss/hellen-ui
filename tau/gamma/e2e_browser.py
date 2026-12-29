@@ -190,6 +190,30 @@ class GeckoDriver:
             raise WebDriverError("WebDriver session is not started")
         self._request("POST", f"/session/{quote(self.session_id)}/url", {"url": url})
 
+    def find_element(self, css_selector: str) -> str:
+        if not self.session_id:
+            raise WebDriverError("WebDriver session is not started")
+        value = self._request(
+            "POST",
+            f"/session/{quote(self.session_id)}/element",
+            {"using": "css selector", "value": css_selector},
+        )
+        if not isinstance(value, dict):
+            raise WebDriverError("WebDriver element response is not an object", body=value)
+        element_id = value.get("element-6066-11e4-a52e-4f735466cecf") or value.get("ELEMENT")
+        if not isinstance(element_id, str) or not element_id:
+            raise WebDriverError("WebDriver did not return an element id", body=value)
+        return element_id
+
+    def send_keys(self, element_id: str, text: str) -> None:
+        if not self.session_id:
+            raise WebDriverError("WebDriver session is not started")
+        self._request(
+            "POST",
+            f"/session/{quote(self.session_id)}/element/{quote(element_id)}/value",
+            {"text": text, "value": list(text)},
+        )
+
     def execute(self, script: str, args: list[Any] | None = None) -> Any:
         if not self.session_id:
             raise WebDriverError("WebDriver session is not started")

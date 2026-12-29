@@ -1405,7 +1405,7 @@ export class ArchivePanel extends Panel {
   async reloadArchiveCatalogAndSelection() {
     const selected = this.selectedArchive;
     const selectedId = selected?.archive_id ?? selected?.id ?? null;
-    await this.loadArchiveCatalog();
+    await this.loadArchiveCatalog({ clearError: false });
     if (!selectedId || !this.archiveCatalogAvailable) return;
     const current = this.selectedArchive;
     if ((current?.archive_id ?? current?.id) !== selectedId) return;
@@ -1428,9 +1428,9 @@ export class ArchivePanel extends Panel {
     }
   }
 
-  async loadArchiveCatalog() {
+  async loadArchiveCatalog({ clearError = true } = {}) {
     const seq = ++this.archiveCatalogSeq;
-    this.showArchiveCatalogError("");
+    if (clearError) this.showArchiveCatalogError("");
     try {
       const payload = await listArchives(this.archiveCatalogState);
       if (seq !== this.archiveCatalogSeq) return;

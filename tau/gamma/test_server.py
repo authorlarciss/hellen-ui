@@ -22,9 +22,15 @@ class FakeRuntime(BaseHTTPRequestHandler):
     auth: list[str | None] = []
     posts: list[dict[str, Any]] = []
     archive_deleted: set[str] = set()
+    archive_card: dict[str, Any] = {}
     workspace_content = "Hello\nмир\n"
     workspace_sha = "b" * 64
     workspace_conflict_next = False
+    workspace_entries: list[dict[str, Any]] = [
+        {"name": "notes.txt", "type": "file", "size": 12, "readable": True},
+        {"name": "subdir", "type": "dir", "size": None, "readable": True},
+        {"name": "escape.txt", "type": "symlink", "size": None, "readable": False},
+    ]
 
     def do_GET(self) -> None:  # noqa: N802
         FakeRuntime.seen.append((self.path, self.headers.get("X-Hellen-Api")))
@@ -79,11 +85,7 @@ class FakeRuntime(BaseHTTPRequestHandler):
         if path == "/api/v1/sessions/s-1/workspace":
             query = parse_qs(urlsplit(self.path).query)
             requested = (query.get("path") or ["."])[0] or "."
-            entries = [
-                {"name": "notes.txt", "type": "file", "size": 12, "readable": True},
-                {"name": "subdir", "type": "dir", "size": None, "readable": True},
-                {"name": "escape.txt", "type": "symlink", "size": None, "readable": False},
-            ]
+            entries = FakeRuntime.workspace_entries
             self._json(
                 200,
                 {
@@ -193,21 +195,7 @@ class FakeRuntime(BaseHTTPRequestHandler):
             self._bytes(200, b"fake-png", "image/png")
             return
         if path == "/api/v1/archives":
-            card = {
-                "archive_id": "arc-1",
-                "id": "arc-1",
-                "title": "Alpha archive",
-                "primary_type_id": "hellen.session",
-                "type_id": "hellen.session",
-                "status": "active",
-                "owner": "alice",
-                "tags": ["work", "notes"],
-                "favorite": True,
-                "object_count": 3,
-                "storage_bytes": 2048,
-                "updated_at": "2026-12-26T00:00:00+00:00",
-                "rev": 2,
-            }
+            card = dict(FakeRuntime.archive_card)
             self._json(
                 200,
                 {
@@ -218,6 +206,26 @@ class FakeRuntime(BaseHTTPRequestHandler):
                     "total": 1,
                     "limit": 20,
                     "offset": 0,
+                },
+            )
+            return
+        if path == "/api/v1/archives/arc-imported":
+            self._json(
+                200,
+                {
+                    "archive_id": "arc-imported",
+                    "id": "arc-imported",
+                    "title": "Imported archive",
+                    "primary_type_id": "hellen.session",
+                    "type_id": "hellen.session",
+                    "status": "active",
+                    "owner": "alice",
+                    "tags": [],
+                    "favorite": False,
+                    "object_count": 1,
+                    "storage_bytes": 0,
+                    "updated_at": "2026-12-26T00:00:10+00:00",
+                    "rev": 1,
                 },
             )
             return
@@ -319,24 +327,7 @@ class FakeRuntime(BaseHTTPRequestHandler):
             )
             return
         if path == "/api/v1/archives/arc-1":
-            self._json(
-                200,
-                {
-                    "archive_id": "arc-1",
-                    "id": "arc-1",
-                    "title": "Alpha archive",
-                    "primary_type_id": "hellen.session",
-                    "type_id": "hellen.session",
-                    "status": "active",
-                    "owner": "alice",
-                    "tags": ["work", "notes"],
-                    "favorite": True,
-                    "object_count": 3,
-                    "storage_bytes": 2048,
-                    "updated_at": "2026-12-26T00:00:00+00:00",
-                    "rev": 2,
-                },
-            )
+            self._json(200, dict(FakeRuntime.archive_card))
             return
         if path == "/api/v1/entities/s-1":
             self._json(
@@ -783,6 +774,7 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 "updated_at": "2026-12-26T00:00:08+00:00",
                 "rev": 5,
             }
+            FakeRuntime.archive_card = dict(card)
             self._json(200, {**card, "card": dict(card), "archive": dict(card)})
             return
         if path == "/api/v1/archives/arc-empty/stats/refresh":
@@ -862,6 +854,12 @@ class FakeRuntime(BaseHTTPRequestHandler):
                     },
                 )
                 return
+            source_name = source.rsplit("/", 1)[-1]
+            destination_name = destination.rsplit("/", 1)[-1]
+            for entry in FakeRuntime.workspace_entries:
+                if entry["name"] == source_name:
+                    entry["name"] = destination_name
+                    break
             self._json(
                 200,
                 {
@@ -1183,6 +1181,10 @@ class FakeRuntime(BaseHTTPRequestHandler):
         if path == "/api/v1/sessions/s-1/workspace/file":
             query = parse_qs(urlsplit(self.path).query)
             requested = (query.get("path") or [""])[0]
+            name = requested.rsplit("/", 1)[-1]
+            FakeRuntime.workspace_entries = [
+                entry for entry in FakeRuntime.workspace_entries if entry["name"] != name
+            ]
             self._json(
                 200,
                 {
