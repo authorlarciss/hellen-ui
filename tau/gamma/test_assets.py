@@ -590,6 +590,10 @@ def test_stage_a_shell_wiring() -> None:
     assert "archive-edit-form" in panels
     assert "archive-delete" in panels and "archive-restore" in panels
     assert "archive-stats-form" in panels
+    assert "archive-stats-refresh" in panels
+    assert "refreshArchiveStats" in api_js and "refreshArchiveStats" in panels
+    assert "recalculateArchiveStats" in panels
+    assert "archive_empty" in panels
     assert "expected_rev" in panels
     assert "normalizeArchives" in panels
     assert "archiveErrorMessage" in panels

@@ -666,6 +666,26 @@ class FakeRuntime(BaseHTTPRequestHandler):
             }
             self._json(200, {**entity, "entity": dict(entity)})
             return
+        if path == "/api/v1/archives/arc-1/stats/refresh":
+            card = {
+                "archive_id": "arc-1",
+                "id": "arc-1",
+                "title": "Alpha archive",
+                "primary_type_id": "hellen.session",
+                "status": "active",
+                "owner": "alice",
+                "tags": ["work", "notes"],
+                "favorite": True,
+                "object_count": 9,
+                "storage_bytes": 5000,
+                "updated_at": "2026-12-26T00:00:08+00:00",
+                "rev": 5,
+            }
+            self._json(200, {**card, "card": dict(card), "archive": dict(card)})
+            return
+        if path == "/api/v1/archives/arc-empty/stats/refresh":
+            self._json(409, {"code": "archive_empty", "message": "archive has no active entities"})
+            return
         if path == "/api/v1/archives":
             archive_id = str(body.get("archive_id", "")).strip()
             if not archive_id:
@@ -1733,6 +1753,26 @@ def test_archives_catalog_proxy(ui: Any) -> None:
     assert exc.value.code == 409
     conflict = json.loads(exc.value.read().decode("utf-8"))
     assert conflict["code"] == "reference_in_use"
+
+    status, _, body = post(
+        port,
+        "/api/v1/archives/arc-1/stats/refresh",
+        {"expected_rev": 4},
+    )
+    assert status == 200
+    refreshed = json.loads(body)
+    assert refreshed["archive_id"] == "arc-1"
+    assert refreshed["object_count"] == 9
+    assert refreshed["storage_bytes"] == 5000
+    assert refreshed["rev"] == 5
+
+    status, _, body = post(
+        port,
+        "/api/v1/archives/arc-empty/stats/refresh",
+        {},
+    )
+    assert status == 409
+    assert json.loads(body)["code"] == "archive_empty"
 
     status, _, body = post(
         port,

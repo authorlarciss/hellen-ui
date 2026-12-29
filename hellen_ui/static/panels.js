@@ -42,6 +42,7 @@ import {
   listWorkspace,
   queueSessionInbox,
   readWorkspaceFile,
+  refreshArchiveStats,
   restoreArchive,
   restoreArchiveEntity,
   reviseSessionNote,
@@ -673,6 +674,7 @@ export function archiveErrorMessage(problem, action = "Архив") {
   }
   if (code === "reference_in_use") return `${action}: reference_in_use (409)`;
   if (code === "entity_conflict") return `${action}: entity_conflict (409)`;
+  if (code === "archive_empty") return `${action}: archive_empty (409)`;
   if (status === 409 || code === "archive_conflict" || code === "archive_exists") {
     return `${action}: конфликт rev/архива (409)`;
   }
@@ -1075,6 +1077,7 @@ export class ArchivePanel extends Panel {
               </label>
               <div class="setup-actions">
                 <button type="submit" id="archive-stats-save" class="ghost small">Сохранить stats</button>
+                <button type="button" id="archive-stats-refresh" class="ghost small">Пересчитать stats</button>
               </div>
             </form>
           </details>
@@ -1137,6 +1140,9 @@ export class ArchivePanel extends Panel {
     this.root.querySelector("#archive-stats-form")?.addEventListener("submit", (event) => {
       event.preventDefault();
       void this.saveArchiveStats();
+    });
+    this.root.querySelector("#archive-stats-refresh")?.addEventListener("click", () => {
+      void this.recalculateArchiveStats();
     });
   }
 
@@ -1680,6 +1686,26 @@ export class ArchivePanel extends Panel {
     } catch (problem) {
       this.showArchiveEditorError(archiveErrorMessage(problem, "Восстановление архива"));
       if (problem?.status === 409) await this.loadArchiveCatalog();
+    }
+  }
+
+  async recalculateArchiveStats() {
+    const archive = this.selectedArchive;
+    if (!archive) return;
+    const expectedRev = Number.isInteger(archive.rev) && archive.rev >= 0 ? archive.rev : null;
+    this.showArchiveEditorError("");
+    try {
+      const refreshed = await refreshArchiveStats(archive.archive_id, expectedRev);
+      this.selectedArchive = normalizeArchives(refreshed)[0] ?? refreshed;
+      await this.loadArchiveCatalog();
+      this.renderArchiveCatalogEditor();
+      this.renderContextPanel();
+      this.context?.status?.(`stats архива ${archive.archive_id} пересчитаны`);
+    } catch (problem) {
+      this.showArchiveEditorError(archiveErrorMessage(problem, "Пересчёт stats"));
+      if (problem?.status === 409 && problem?.code === "archive_conflict") {
+        await this.loadArchiveCatalog();
+      }
     }
   }
 
