@@ -593,6 +593,16 @@ def test_stage_a_shell_wiring() -> None:
     assert "archive-stats-refresh" in panels
     assert "refreshArchiveStats" in api_js and "refreshArchiveStats" in panels
     assert "recalculateArchiveStats" in panels
+    assert "similarArchiveEntities" in api_js and "similarArchiveEntities" in panels
+    assert "normalizeSimilarHits" in panels
+    assert "findSimilarObjects" in panels
+    assert "renderSimilarResults" in panels
+    assert "openSimilarHit" in panels
+    assert "archive-similar-results" in panels
+    assert "archive-similar-hit" in panels
+    assert "embedding_missing" in panels
+    assert "model_mismatch" in panels
+    assert "archive-similar-results" in read("style.css")
     assert "archive_empty" in panels
     assert "expected_rev" in panels
     assert "normalizeArchives" in panels

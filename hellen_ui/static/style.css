@@ -1836,3 +1836,29 @@ body:not(.agent-mode) .params > .approval { display: none !important; }
 .editor-new-file-field { flex: 0 1 150px !important; min-width: 120px !important; }
 .editor-file-content { cursor: text; }
 .editor-file-content::placeholder { color: var(--faint); }
+
+/* archive similarity results */
+.archive-similar-results {
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  padding: 8px;
+  display: grid;
+  gap: 6px;
+  background: #10161d;
+}
+.archive-similar-results .error { margin: 0; }
+.archive-similar-hit {
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  padding: 6px 8px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+.archive-similar-hit:hover { border-color: var(--accent-line); }
+.archive-similar-id { font-family: var(--mono); font-size: 11px; overflow-wrap: anywhere; grid-column: 1 / -1; }
+.archive-similar-hit .meta { font-size: 10px; overflow-wrap: anywhere; }

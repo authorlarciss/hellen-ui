@@ -188,6 +188,23 @@ export async function deleteArchiveEntity(archiveId, entityId, expectedRev = nul
   );
 }
 
+export async function similarArchiveEntities(
+  archiveId,
+  entityId,
+  { k = 10, excludeSource = true, model = null } = {},
+) {
+  const body = {
+    entity_id: entityId,
+    k,
+    exclude_source: Boolean(excludeSource),
+  };
+  if (model) body.model = model;
+  return request(`/api/v1/archives/${encodeURIComponent(archiveId)}/similar`, {
+    method: "POST",
+    body,
+  });
+}
+
 export async function restoreArchiveEntity(archiveId, entityId, expectedRev = null) {
   const body = {};
   if (Number.isInteger(expectedRev) && expectedRev >= 0) body.expected_rev = expectedRev;

@@ -36,6 +36,7 @@ import {
   readWorkspaceFile,
   reviseSessionNote,
   refreshArchiveStats,
+  similarArchiveEntities,
   restoreArchiveEntity,
   queueSessionInbox,
   restoreArchive,
@@ -83,6 +84,7 @@ import {
   normalizeParticipants,
   normalizeNotes,
   normalizeShellJobs,
+  normalizeSimilarHits,
   normalizeTurnStatus,
   noteErrorMessage,
   noteVisibilityLabel,
@@ -1336,6 +1338,19 @@ test("archive catalog helpers normalize cards and errors", () => {
   assert.match(archiveErrorMessage({ status: 409, code: "entity_conflict" }, "Архив"), /entity_conflict/);
   assert.match(archiveErrorMessage({ status: 409, code: "archive_empty" }, "Архив"), /archive_empty/);
   assert.match(archiveErrorMessage({ status: 409, code: "archive_conflict" }, "Архив"), /409/);
+  assert.match(archiveErrorMessage({ status: 409, code: "embedding_missing" }, "Архив"), /embedding_missing/);
+  assert.match(archiveErrorMessage({ status: 409, code: "model_mismatch" }, "Архив"), /model_mismatch/);
+  const hits = normalizeSimilarHits({
+    hits: [
+      { id: "e-2", archive_id: "arc-1", score: 0.8 },
+      { id: "e-3", archive_id: "arc-1", score: "bad" },
+      { archive_id: "arc-1" },
+    ],
+  });
+  assert.deepEqual(hits, [
+    { id: "e-2", archive_id: "arc-1", score: 0.8 },
+    { id: "e-3", archive_id: "arc-1", score: null },
+  ]);
   assert.match(archiveErrorMessage({ status: 404, code: "entity_not_found" }, "Архив"), /404/);
   assert.match(archiveErrorMessage({ status: 503 }, "Архив"), /503/);
   assert.equal(formatBytes(1024), "1.0 KiB");
@@ -1379,6 +1394,7 @@ test("archives API client list/get/create/update/delete/restore/stats", async ()
     await restoreArchiveEntity("arc-1", "entity-1", 5);
     await deleteArchiveEntity("arc-1", "entity-2", 6);
     await refreshArchiveStats("arc-1", 7);
+    await similarArchiveEntities("arc-1", "entity-1", { k: 10, excludeSource: true });
     assert.equal(
       calls[0].url,
       "/api/v1/archives?owner=alice&status=archived&favorite=true&title=alpha&sort_by=title&order=asc&limit=10&offset=20",
@@ -1414,6 +1430,13 @@ test("archives API client list/get/create/update/delete/restore/stats", async ()
     assert.equal(calls[10].url, "/api/v1/archives/arc-1/stats/refresh");
     assert.equal(calls[10].options.method, "POST");
     assert.equal(JSON.parse(calls[10].options.body).expected_rev, 7);
+    assert.equal(calls[11].url, "/api/v1/archives/arc-1/similar");
+    assert.equal(calls[11].options.method, "POST");
+    assert.deepEqual(JSON.parse(calls[11].options.body), {
+      entity_id: "entity-1",
+      k: 10,
+      exclude_source: true,
+    });
   } finally {
     globalThis.fetch = previousFetch;
   }

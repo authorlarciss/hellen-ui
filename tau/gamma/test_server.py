@@ -655,6 +655,31 @@ class FakeRuntime(BaseHTTPRequestHandler):
             )
             self._stream(payload)
             return
+        if path == "/api/v1/archives/arc-1/similar":
+            self._json(
+                200,
+                {
+                    "archive_id": "arc-1",
+                    "hits": [
+                        {"id": "scoped-1", "archive_id": "arc-1", "score": 0.8},
+                        {"id": "scoped-2", "archive_id": "arc-1", "score": 0.4},
+                    ],
+                    "items": [
+                        {"id": "scoped-1", "archive_id": "arc-1", "score": 0.8},
+                        {"id": "scoped-2", "archive_id": "arc-1", "score": 0.4},
+                    ],
+                    "count": 2,
+                    "model": "clip@1",
+                    "k": 10,
+                },
+            )
+            return
+        if path == "/api/v1/archives/arc-no-embedding/similar":
+            self._json(
+                409,
+                {"code": "embedding_missing", "message": "entity has no embedding artifact"},
+            )
+            return
         if path == "/api/v1/archives/arc-1/entities/scoped-deleted/restore":
             entity = {
                 "id": "scoped-deleted",
@@ -1781,6 +1806,25 @@ def test_archives_catalog_proxy(ui: Any) -> None:
     assert refreshed["object_count"] == 9
     assert refreshed["storage_bytes"] == 5000
     assert refreshed["rev"] == 5
+
+    status, _, body = post(
+        port,
+        "/api/v1/archives/arc-1/similar",
+        {"entity_id": "scoped-1", "k": 10, "exclude_source": True},
+    )
+    assert status == 200
+    similar = json.loads(body)
+    assert similar["archive_id"] == "arc-1"
+    assert similar["hits"][0] == {"id": "scoped-1", "archive_id": "arc-1", "score": 0.8}
+    assert similar["hits"][1]["archive_id"] == "arc-1"
+
+    status, _, body = post(
+        port,
+        "/api/v1/archives/arc-no-embedding/similar",
+        {"entity_id": "scoped-1"},
+    )
+    assert status == 409
+    assert json.loads(body)["code"] == "embedding_missing"
 
     status, _, body = post(
         port,

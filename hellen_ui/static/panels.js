@@ -44,6 +44,7 @@ import {
   readWorkspaceFile,
   refreshArchiveStats,
   restoreArchive,
+  similarArchiveEntities,
   restoreArchiveEntity,
   reviseSessionNote,
   setAgentLineTip,
@@ -666,6 +667,18 @@ export function normalizeArchives(input) {
   return [...map.values()];
 }
 
+export function normalizeSimilarHits(input) {
+  const raw = Array.isArray(input) ? input : input?.hits ?? input?.items ?? [];
+  return raw
+    .filter((item) => item && typeof item === "object" && item.id)
+    .map((item) => ({
+      ...item,
+      id: String(item.id),
+      archive_id: item.archive_id != null ? String(item.archive_id) : null,
+      score: typeof item.score === "number" && Number.isFinite(item.score) ? item.score : null,
+    }));
+}
+
 export function archiveErrorMessage(problem, action = "Архив") {
   const status = problem?.status;
   const code = problem?.code;
@@ -676,6 +689,9 @@ export function archiveErrorMessage(problem, action = "Архив") {
   if (code === "reference_in_use") return `${action}: reference_in_use (409)`;
   if (code === "entity_conflict") return `${action}: entity_conflict (409)`;
   if (code === "archive_empty") return `${action}: archive_empty (409)`;
+  if (code === "embedding_missing") return `${action}: embedding_missing (409)`;
+  if (code === "model_mismatch") return `${action}: model_mismatch (409)`;
+  if (code === "embedding_model_missing") return `${action}: embedding_model_missing (409)`;
   if (status === 409 || code === "archive_conflict" || code === "archive_exists") {
     return `${action}: конфликт rev/архива (409)`;
   }
@@ -921,6 +937,9 @@ export class ArchivePanel extends Panel {
       offset: 0,
     };
     this.selectedArchive = null;
+    this.similarResults = [];
+    this.similarError = "";
+    this.similarLoading = false;
     this.dirty = false;
     this.railRoot = null;
     this.scheduleReload = debounce(() => {
@@ -1956,15 +1975,18 @@ export class ArchivePanel extends Panel {
     }
   }
 
-  async select(entity) {
+  async select(entity, { keepArchive = false } = {}) {
     this.selected = entity;
     this.selectedDetail = null;
+    this.similarResults = [];
+    this.similarError = "";
     const hadArchive = Boolean(this.selectedArchive);
-    this.selectedArchive = null;
+    const scopedSelection = keepArchive || hadArchive || Boolean(this.currentArchiveId);
+    if (!keepArchive) this.selectedArchive = null;
     this.renderArchiveCatalog();
     this.renderArchiveCatalogEditor();
     this.renderContextPanel();
-    if (hadArchive) void this.loadObjectList();
+    if (hadArchive && !keepArchive) void this.loadObjectList();
     const body = this.root.querySelector("#archive-body");
     for (const card of this.root.querySelectorAll(".archive-card")) {
       card.setAttribute("aria-selected", String(card.dataset.entityId === entity.id));
@@ -1988,9 +2010,9 @@ export class ArchivePanel extends Panel {
     head.append(heading, close);
     detail.append(head);
 
+    const actions = document.createElement("div");
+    actions.className = "actions";
     if (isSessionKind(entity.kind)) {
-      const actions = document.createElement("div");
-      actions.className = "actions";
       const open = document.createElement("button");
       open.type = "button";
       open.className = "primary small";
@@ -1999,20 +2021,42 @@ export class ArchivePanel extends Panel {
         this.context?.onOpenSession?.(entity);
       });
       actions.append(open);
-      detail.append(actions);
     }
+    if (scopedSelection && !entity.deleted) {
+      const similar = document.createElement("button");
+      similar.type = "button";
+      similar.className = "ghost small archive-similar";
+      similar.id = "archive-similar";
+      similar.textContent = "Similar";
+      similar.title = "Найти похожие объекты в этом архиве";
+      similar.disabled = this.similarLoading;
+      similar.addEventListener("click", () => {
+        void this.findSimilarObjects(entity);
+      });
+      actions.append(similar);
+    }
+    if (actions.childNodes.length > 0) detail.append(actions);
+
+    const similarBox = document.createElement("div");
+    similarBox.id = "archive-similar-results";
+    similarBox.className = "archive-similar-results";
+    similarBox.hidden = true;
+    detail.append(similarBox);
 
     try {
-      const full = await getEntity(entity.id);
+      const scoped = scopedSelection || (entity.archive_id && this.currentArchiveId);
+      const full = scoped ? entity : await getEntity(entity.id);
       if (this.selected?.id !== entity.id) return;
       this.selectedDetail = full;
       this.renderContextPanel();
       const list = document.createElement("dl");
-      list.append(this.row("address", full.address));
-      list.append(this.row("readonly", String(full.readonly)));
-      list.append(this.row("rev", String(full.rev)));
+      list.append(this.row("address", full.address ?? "—"));
+      list.append(this.row("readonly", String(Boolean(full.readonly))));
+      list.append(this.row("rev", String(full.rev ?? "—")));
+      if (full.deleted !== undefined) list.append(this.row("deleted", String(Boolean(full.deleted))));
+      if (full.score != null) list.append(this.row("score", String(full.score)));
       for (const [axis, values] of Object.entries(full.facets ?? {})) {
-        list.append(this.row(axis, values.map(facetValue).join(", ")));
+        list.append(this.row(axis, (Array.isArray(values) ? values : []).map(facetValue).join(", ")));
       }
       detail.append(list);
     } catch (problem) {
@@ -2022,6 +2066,111 @@ export class ArchivePanel extends Panel {
       detail.append(error);
       this.renderContextPanel();
     }
+  }
+
+  async findSimilarObjects(entity) {
+    const archiveId =
+      this.currentArchiveId ??
+      this.selectedArchive?.archive_id ??
+      entity.archive_id;
+    if (!archiveId || !entity?.id || this.similarLoading) return;
+    this.similarLoading = true;
+    this.similarError = "";
+    this.similarResults = [];
+    this.renderSimilarResults(entity);
+    try {
+      const payload = await similarArchiveEntities(archiveId, entity.id, {
+        k: 10,
+        excludeSource: true,
+      });
+      this.similarResults = normalizeSimilarHits(payload);
+    } catch (problem) {
+      this.similarError = archiveErrorMessage(problem, `Similar ${entity.id}`);
+    } finally {
+      this.similarLoading = false;
+    }
+    this.renderSimilarResults(entity);
+  }
+
+  renderSimilarResults(entity) {
+    const button = this.root?.querySelector("#archive-similar");
+    if (button) button.disabled = this.similarLoading;
+    const box = this.root?.querySelector("#archive-similar-results");
+    if (!box) return;
+    box.hidden = false;
+    box.replaceChildren();
+    const head = document.createElement("div");
+    head.className = "meta";
+    head.textContent = `Similar · k=10 · exclude_source=true${entity?.id ? ` · ${entity.id}` : ""}`;
+    box.append(head);
+    if (this.similarLoading) {
+      const loading = document.createElement("p");
+      loading.className = "muted";
+      loading.textContent = "Поиск похожих…";
+      box.append(loading);
+      return;
+    }
+    if (this.similarError) {
+      const error = document.createElement("p");
+      error.className = "error";
+      error.textContent = this.similarError;
+      box.append(error);
+      return;
+    }
+    if (this.similarResults.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "muted";
+      empty.textContent = "Похожих объектов нет.";
+      box.append(empty);
+      return;
+    }
+    for (const hit of this.similarResults) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "archive-similar-hit";
+      row.dataset.entityId = hit.id;
+      row.dataset.archiveId = hit.archive_id ?? "";
+      const id = document.createElement("span");
+      id.className = "archive-similar-id";
+      id.textContent = hit.id;
+      const score = document.createElement("span");
+      score.className = "meta";
+      score.textContent = `score: ${hit.score ?? "—"}`;
+      const archive = document.createElement("span");
+      archive.className = "meta";
+      archive.textContent = `archive: ${hit.archive_id ?? "—"}`;
+      row.append(id, score, archive);
+      row.addEventListener("click", () => {
+        void this.openSimilarHit(hit);
+      });
+      box.append(row);
+    }
+  }
+
+  async openSimilarHit(hit) {
+    if (!hit?.id) return;
+    const archiveId = hit.archive_id ?? this.currentArchiveId ?? this.selectedArchive?.archive_id;
+    let entity = this.entries.find((item) => item.id === hit.id) ?? null;
+    if (!entity && archiveId) {
+      try {
+        const payload = await listArchiveEntities(archiveId, {
+          q: hit.id,
+          limit: 50,
+          includeDeleted: false,
+        });
+        entity = (payload?.entities ?? []).find((item) => item.id === hit.id) ?? null;
+      } catch {
+        entity = null;
+      }
+    }
+    const merged = {
+      ...(entity ?? { id: hit.id, kind: "entity", archive_id: archiveId, facets: {} }),
+      id: hit.id,
+      archive_id: hit.archive_id ?? archiveId,
+      score: hit.score ?? null,
+      deleted: false,
+    };
+    await this.select(merged, { keepArchive: true });
   }
 
   row(name, value) {
