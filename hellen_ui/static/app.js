@@ -172,3 +172,5 @@ subscribeRuntimeEvents((event) => {
   agentPanel.handleRuntimeEvent(event);
   archivePanel.handleRuntimeEvent(event);
 });
+
+window.__hellenAppReady = true;

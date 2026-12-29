@@ -37,6 +37,7 @@ def _base_url(ui: Any) -> str:
 def _open_app(browser: GeckoDriver, ui: Any) -> None:
     browser.navigate(_base_url(ui) + "/")
     browser.wait_for(
+        "window.__hellenAppReady === true && "
         "document.querySelector('#agent-messages') !== null && "
         "document.querySelector('#editor-panel .editor-head') !== null"
     )
