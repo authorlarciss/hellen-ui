@@ -14,9 +14,6 @@ from urllib.request import Request, urlopen
 
 import pytest
 
-from hellen_ui.gamma.public.app import build_app
-from hellen_ui.gamma.public.server import serve
-
 STATIC = Path(__file__).resolve().parents[2] / "hellen_ui" / "static"
 
 
@@ -1274,30 +1271,6 @@ def start(server: ThreadingHTTPServer) -> threading.Thread:
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     return thread
-
-
-@pytest.fixture()
-def ui() -> Any:
-    FakeRuntime.seen = []
-    FakeRuntime.auth = []
-    FakeRuntime.posts = []
-    runtime = ThreadingHTTPServer(("127.0.0.1", 0), FakeRuntime)
-    threads = [start(runtime)]
-    app = build_app(
-        runtime_url=f"http://127.0.0.1:{runtime.server_address[1]}",
-        static_dir=STATIC,
-        agent_token="secret",
-    )
-    server = serve(app, port=0)
-    ui_thread = start(server)
-    try:
-        yield server, runtime
-    finally:
-        for item in (server, runtime):
-            item.shutdown()
-            item.server_close()
-        for thread in (ui_thread, *threads):
-            thread.join(timeout=5)
 
 
 def get(port: int, path: str) -> tuple[int, dict[str, str], bytes]:
