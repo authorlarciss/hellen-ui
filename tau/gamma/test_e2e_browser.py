@@ -394,3 +394,91 @@ def test_editor_new_file_creates_empty_and_opens(browser: GeckoDriver, ui: Any) 
         "document.querySelector('#editor-file-path')?.textContent?.includes('new-empty.txt')"
     )
     browser.wait_for("document.querySelector('#editor-file-content')?.value === ''")
+
+
+def test_archive_export_download_initiated(browser: GeckoDriver, ui: Any) -> None:
+    _open_app(browser, ui)
+    assert browser.execute(_click_js('[data-mode="archive"]')) is True
+    browser.wait_for("document.querySelectorAll('.archive-catalog-card').length > 0")
+    assert browser.execute(_click_js(".archive-catalog-card")) is True
+    browser.wait_for("document.querySelector('#archive-catalog-editor')?.hidden === false")
+    assert (
+        browser.execute(
+            "window.__hellenDownload = null;"
+            "window.__hellenCreateObjectURL = URL.createObjectURL;"
+            "window.__hellenRevokeObjectURL = URL.revokeObjectURL;"
+            "window.__hellenAnchorClick = HTMLAnchorElement.prototype.click;"
+            "URL.createObjectURL = function(blob) {"
+            "  window.__hellenDownload = {"
+            "    href: 'blob:hellen-e2e',"
+            "    size: blob.size,"
+            "    type: blob.type"
+            "  };"
+            "  return 'blob:hellen-e2e';"
+            "};"
+            "URL.revokeObjectURL = function() {};"
+            "HTMLAnchorElement.prototype.click = function() {"
+            "  if (this.download) {"
+            "    window.__hellenDownload = {"
+            "      ...(window.__hellenDownload || {}),"
+            "      download: this.download,"
+            "      linkHref: this.href"
+            "    };"
+            "    return;"
+            "  }"
+            "  return window.__hellenAnchorClick.apply(this, arguments);"
+            "};"
+            "return true;"
+        )
+        is True
+    )
+    browser.wait_for("document.querySelector('#archive-export') !== null")
+    assert browser.execute(_click_js("#archive-export")) is True
+    browser.wait_for("window.__hellenDownload?.download === 'arc-1.hellen-archive.json'")
+    download = browser.execute("return window.__hellenDownload;")
+    assert isinstance(download, dict)
+    assert download["href"] == "blob:hellen-e2e"
+    assert download["linkHref"] == "blob:hellen-e2e"
+    assert download["type"] == "application/json"
+    assert int(download["size"]) > 0
+    browser.wait_for("document.querySelector('#status')?.textContent?.includes('экспортирован')")
+
+
+def test_editor_new_file_creates_and_saves(browser: GeckoDriver, ui: Any) -> None:
+    _open_app(browser, ui)
+    assert browser.execute(_click_js('[data-mode="editor"]')) is True
+    browser.wait_for("document.querySelector('#editor-session')?.options?.length > 0")
+    browser.wait_for(
+        "document.querySelectorAll('#editor-workspace-list .workspace-entry').length > 0"
+    )
+    assert (
+        browser.execute(
+            "const input = document.querySelector('#editor-new-name');"
+            "if (!input) return false; input.value = 'new-save.txt'; return true;"
+        )
+        is True
+    )
+    assert browser.execute(_click_js("#editor-new-file")) is True
+    browser.wait_for(
+        "document.querySelector('.workspace-entry[data-entry-name=\"new-save.txt\"]') !== null"
+    )
+    browser.wait_for(
+        "document.querySelector('#editor-file-path')?.textContent?.includes('new-save.txt')"
+    )
+    browser.wait_for("document.querySelector('#editor-file-content')?.value === ''")
+    assert (
+        browser.execute(
+            "const area = document.querySelector('#editor-file-content');"
+            "if (!area) return false; area.value = 'new file content';"
+            "area.dispatchEvent(new Event('input', { bubbles: true })); return true;"
+        )
+        is True
+    )
+    browser.wait_for("document.querySelector('#editor-file-dirty')?.hidden === false")
+    assert browser.execute(_click_js("#editor-save")) is True
+    browser.wait_for("document.querySelector('#editor-file-dirty')?.hidden === true")
+    browser.wait_for(
+        "document.querySelector('#editor-file-meta')?.textContent?.includes('sha256: cccccccccccc')"
+    )
+    _, runtime = ui
+    assert runtime.RequestHandlerClass.workspace_content == "new file content"
