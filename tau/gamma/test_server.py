@@ -255,6 +255,18 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 },
             )
             return
+        if path == "/api/v1/archives/arc-1/export":
+            self._json(
+                200,
+                {
+                    "format": "hellen.archive.bundle",
+                    "version": 1,
+                    "archive_id": "arc-1",
+                    "entities": [{"id": "scoped-1", "kind": "hellen.session"}],
+                    "artifacts": [],
+                },
+            )
+            return
         if path == "/api/v1/archives/arc-1":
             self._json(
                 200,
@@ -711,6 +723,26 @@ class FakeRuntime(BaseHTTPRequestHandler):
             return
         if path == "/api/v1/archives/arc-empty/stats/refresh":
             self._json(409, {"code": "archive_empty", "message": "archive has no active entities"})
+            return
+        if path == "/api/v1/archives/import":
+            target = str(body.get("target_archive_id", "")).strip()
+            if not target:
+                self._json(400, {"code": "bad_request", "message": "target archive_id is required"})
+                return
+            if target == "busy":
+                self._json(
+                    409, {"code": "archive_not_empty", "message": "target archive is not empty"}
+                )
+                return
+            self._json(
+                201,
+                {
+                    "archive_id": target,
+                    "target_archive_id": target,
+                    "source_archive_id": "arc-1",
+                    "entity_count": 1,
+                },
+            )
             return
         if path == "/api/v1/archives":
             archive_id = str(body.get("archive_id", "")).strip()
@@ -1806,6 +1838,31 @@ def test_archives_catalog_proxy(ui: Any) -> None:
     assert refreshed["object_count"] == 9
     assert refreshed["storage_bytes"] == 5000
     assert refreshed["rev"] == 5
+
+    status, _, body = get(port, "/api/v1/archives/arc-1/export")
+    assert status == 200
+    exported = json.loads(body)
+    assert exported["format"] == "hellen.archive.bundle"
+    assert exported["archive_id"] == "arc-1"
+    assert exported["entities"][0]["id"] == "scoped-1"
+
+    status, _, body = post(
+        port,
+        "/api/v1/archives/import",
+        {"bundle": exported, "target_archive_id": "arc-imported"},
+    )
+    assert status == 201
+    imported = json.loads(body)
+    assert imported["target_archive_id"] == "arc-imported"
+    assert imported["entity_count"] == 1
+
+    status, _, body = post(
+        port,
+        "/api/v1/archives/import",
+        {"bundle": exported, "target_archive_id": "busy"},
+    )
+    assert status == 409
+    assert json.loads(body)["code"] == "archive_not_empty"
 
     status, _, body = post(
         port,

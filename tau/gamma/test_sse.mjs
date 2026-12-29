@@ -14,12 +14,14 @@ import {
   createSessionNote,
   deleteArchive,
   deleteArchiveEntity,
+  exportArchive,
   debounce,
   denyAgentApproval,
   getAgentApproval,
   getArchive,
   getModelSettings,
   getSessionShellJobOutput,
+  importArchive,
   killSessionShellJob,
   listAgentApprovals,
   listAgents,
@@ -1340,6 +1342,9 @@ test("archive catalog helpers normalize cards and errors", () => {
   assert.match(archiveErrorMessage({ status: 409, code: "archive_conflict" }, "Архив"), /409/);
   assert.match(archiveErrorMessage({ status: 409, code: "embedding_missing" }, "Архив"), /embedding_missing/);
   assert.match(archiveErrorMessage({ status: 409, code: "model_mismatch" }, "Архив"), /model_mismatch/);
+  assert.match(archiveErrorMessage({ status: 409, code: "archive_not_empty" }, "Архив"), /archive_not_empty/);
+  assert.match(archiveErrorMessage({ status: 400, code: "archive_bundle_error" }, "Архив"), /archive_bundle_error/);
+  assert.match(archiveErrorMessage({ status: 413 }, "Архив"), /413/);
   const hits = normalizeSimilarHits({
     hits: [
       { id: "e-2", archive_id: "arc-1", score: 0.8 },
@@ -1395,6 +1400,8 @@ test("archives API client list/get/create/update/delete/restore/stats", async ()
     await deleteArchiveEntity("arc-1", "entity-2", 6);
     await refreshArchiveStats("arc-1", 7);
     await similarArchiveEntities("arc-1", "entity-1", { k: 10, excludeSource: true });
+    await exportArchive("arc-1");
+    await importArchive({ format: "hellen.archive.bundle", entities: [] }, "arc-2");
     assert.equal(
       calls[0].url,
       "/api/v1/archives?owner=alice&status=archived&favorite=true&title=alpha&sort_by=title&order=asc&limit=10&offset=20",
@@ -1436,6 +1443,14 @@ test("archives API client list/get/create/update/delete/restore/stats", async ()
       entity_id: "entity-1",
       k: 10,
       exclude_source: true,
+    });
+    assert.equal(calls[12].url, "/api/v1/archives/arc-1/export");
+    assert.equal(calls[12].options.method, "GET");
+    assert.equal(calls[13].url, "/api/v1/archives/import");
+    assert.equal(calls[13].options.method, "POST");
+    assert.deepEqual(JSON.parse(calls[13].options.body), {
+      bundle: { format: "hellen.archive.bundle", entities: [] },
+      target_archive_id: "arc-2",
     });
   } finally {
     globalThis.fetch = previousFetch;

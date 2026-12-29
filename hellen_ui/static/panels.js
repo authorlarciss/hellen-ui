@@ -15,6 +15,7 @@ import {
   deleteArchive,
   deleteArchiveEntity,
   denyAgentApproval,
+  exportArchive,
   getAgentApproval,
   getArchive,
   getAgentLine,
@@ -24,6 +25,7 @@ import {
   getEntity,
   getModelSettings,
   getSessionShellJobOutput,
+  importArchive,
   killSessionShellJob,
   listAgentApprovals,
   listAgentRangeSummaries,
@@ -689,13 +691,16 @@ export function archiveErrorMessage(problem, action = "Архив") {
   if (code === "reference_in_use") return `${action}: reference_in_use (409)`;
   if (code === "entity_conflict") return `${action}: entity_conflict (409)`;
   if (code === "archive_empty") return `${action}: archive_empty (409)`;
+  if (code === "archive_not_empty") return `${action}: archive_not_empty (409)`;
   if (code === "embedding_missing") return `${action}: embedding_missing (409)`;
   if (code === "model_mismatch") return `${action}: model_mismatch (409)`;
   if (code === "embedding_model_missing") return `${action}: embedding_model_missing (409)`;
   if (status === 409 || code === "archive_conflict" || code === "archive_exists") {
     return `${action}: конфликт rev/архива (409)`;
   }
+  if (code === "archive_bundle_error") return `${action}: archive_bundle_error (400)`;
   if (status === 400 || code === "bad_request") return `${action}: ошибка валидации (400)`;
+  if (status === 413) return `${action}: слишком большой запрос (413)`;
   if (status === 503 || code === "archives_unavailable") return `${action}: недоступно (503)`;
   return `${action}: ${problem?.message ?? problem}`;
 }
@@ -1054,6 +1059,20 @@ export class ArchivePanel extends Panel {
             </div>
           </form>
         </details>
+        <details id="archive-import-wrap" class="archive-catalog-create">
+          <summary>Import</summary>
+          <form id="archive-import-form" class="field-grid">
+            <label class="field">JSON bundle
+              <input id="archive-import-file" type="file" accept=".json,application/json" required>
+            </label>
+            <label class="field">Target archive ID
+              <input id="archive-import-target" autocomplete="off" required>
+            </label>
+            <div class="setup-actions">
+              <button type="submit" id="archive-import-save" class="primary small">Import</button>
+            </div>
+          </form>
+        </details>
         <div id="archive-catalog-editor" class="archive-catalog-editor" hidden>
           <div class="archive-editor-head">
             <strong id="archive-editor-title"></strong>
@@ -1083,6 +1102,7 @@ export class ArchivePanel extends Panel {
             </div>
           </form>
           <div class="setup-actions">
+            <button type="button" id="archive-export" class="ghost small">Export</button>
             <button type="button" id="archive-deselect" class="ghost small">Снять выбор</button>
             <button type="button" id="archive-delete" class="ghost small">Удалить</button>
             <button type="button" id="archive-restore" class="ghost small" hidden>Восстановить</button>
@@ -1164,6 +1184,13 @@ export class ArchivePanel extends Panel {
     });
     this.root.querySelector("#archive-stats-refresh")?.addEventListener("click", () => {
       void this.recalculateArchiveStats();
+    });
+    this.root.querySelector("#archive-export")?.addEventListener("click", () => {
+      void this.exportSelectedArchive();
+    });
+    this.root.querySelector("#archive-import-form")?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void this.importArchiveFromForm();
     });
   }
 
@@ -1420,6 +1447,8 @@ export class ArchivePanel extends Panel {
     if (pagination) pagination.hidden = !this.archiveCatalogAvailable;
     const createWrap = this.root.querySelector("#archive-catalog-create-wrap");
     if (createWrap) createWrap.hidden = !this.archiveCatalogAvailable;
+    const importWrap = this.root.querySelector("#archive-import-wrap");
+    if (importWrap) importWrap.hidden = !this.archiveCatalogAvailable;
     const list = this.root.querySelector("#archive-catalog-list");
     if (!list) return;
     list.replaceChildren();
@@ -1707,6 +1736,71 @@ export class ArchivePanel extends Panel {
     } catch (problem) {
       this.showArchiveEditorError(archiveErrorMessage(problem, "Восстановление архива"));
       if (problem?.status === 409) await this.loadArchiveCatalog();
+    }
+  }
+
+  async exportSelectedArchive() {
+    const archive = this.selectedArchive;
+    if (!archive) return;
+    this.showArchiveEditorError("");
+    try {
+      const bundle = await exportArchive(archive.archive_id);
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${archive.archive_id}.hellen-archive.json`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+      this.context?.status?.(`архив ${archive.archive_id} экспортирован`);
+    } catch (problem) {
+      this.showArchiveEditorError(archiveErrorMessage(problem, "Экспорт архива"));
+    }
+  }
+
+  async importArchiveFromForm() {
+    const form = this.root?.querySelector("#archive-import-form");
+    const fileInput = this.root?.querySelector("#archive-import-file");
+    const targetInput = this.root?.querySelector("#archive-import-target");
+    const target = targetInput?.value.trim() ?? "";
+    const file = fileInput?.files?.[0] ?? null;
+    if (!file) {
+      this.showArchiveCatalogError("Import: выбери JSON файл");
+      return;
+    }
+    if (!target) {
+      this.showArchiveCatalogError("Import: target archive id обязателен");
+      return;
+    }
+    this.showArchiveCatalogError("");
+    try {
+      const text = await file.text();
+      let bundle;
+      try {
+        bundle = JSON.parse(text);
+      } catch {
+        this.showArchiveCatalogError("Import: некорректный JSON bundle");
+        return;
+      }
+      const imported = await importArchive(bundle, target);
+      const targetId = imported?.target_archive_id ?? imported?.archive_id ?? target;
+      form?.reset();
+      await this.loadArchiveCatalog();
+      try {
+        const full = await getArchive(targetId);
+        const normalized = normalizeArchives(full)[0] ?? full;
+        const card = this.archiveCatalog.find((item) => item.archive_id === targetId) ?? normalized;
+        await this.selectArchive(card);
+      } catch {
+        // import succeeded; каталог уже перезагружен
+      }
+      this.context?.status?.(`архив ${targetId} импортирован`);
+    } catch (problem) {
+      this.showArchiveCatalogError(archiveErrorMessage(problem, "Import архива"));
     }
   }
 

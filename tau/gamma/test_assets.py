@@ -603,6 +603,17 @@ def test_stage_a_shell_wiring() -> None:
     assert "embedding_missing" in panels
     assert "model_mismatch" in panels
     assert "archive-similar-results" in read("style.css")
+    assert "exportArchive" in api_js and "exportArchive" in panels
+    assert "importArchive" in api_js and "importArchive" in panels
+    assert "exportSelectedArchive" in panels
+    assert "importArchiveFromForm" in panels
+    assert "archive-export" in panels
+    assert "archive-import-form" in panels
+    assert "archive-import-file" in panels
+    assert "archive-import-target" in panels
+    assert "createObjectURL" in panels
+    assert "archive_not_empty" in panels
+    assert "archive_bundle_error" in panels
     assert "archive_empty" in panels
     assert "expected_rev" in panels
     assert "normalizeArchives" in panels

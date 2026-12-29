@@ -188,6 +188,17 @@ export async function deleteArchiveEntity(archiveId, entityId, expectedRev = nul
   );
 }
 
+export async function exportArchive(archiveId) {
+  return request(`/api/v1/archives/${encodeURIComponent(archiveId)}/export`);
+}
+
+export async function importArchive(bundle, targetArchiveId) {
+  return request("/api/v1/archives/import", {
+    method: "POST",
+    body: { bundle, target_archive_id: targetArchiveId },
+  });
+}
+
 export async function similarArchiveEntities(
   archiveId,
   entityId,
