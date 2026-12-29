@@ -45,6 +45,7 @@ import {
   listSessionShellJobs,
   listWorkspace,
   moveWorkspaceFile,
+  queryArchives,
   queueSessionInbox,
   readWorkspaceFile,
   refreshArchiveStats,
@@ -672,6 +673,22 @@ export function normalizeArchives(input) {
   return [...map.values()];
 }
 
+export function normalizeQueryItems(input) {
+  const raw = Array.isArray(input) ? input : input?.items ?? input?.entities ?? [];
+  return raw
+    .filter((item) => item && typeof item === "object" && item.id)
+    .map((item) => ({
+      ...item,
+      id: String(item.id),
+      archive_id: item.archive_id != null ? String(item.archive_id) : null,
+      kind: item.kind != null ? String(item.kind) : null,
+      object_ref: item.object_ref ?? item.ref ?? null,
+      ref: item.ref ?? item.object_ref ?? null,
+      score:
+        typeof item.score === "number" && Number.isFinite(item.score) ? item.score : null,
+    }));
+}
+
 export function normalizeSimilarHits(input) {
   const raw = Array.isArray(input) ? input : input?.hits ?? input?.items ?? [];
   return raw
@@ -954,6 +971,9 @@ export class ArchivePanel extends Panel {
       offset: 0,
     };
     this.selectedArchive = null;
+    this.archiveQueryResults = [];
+    this.archiveQueryLoading = false;
+    this.archiveQueryError = "";
     this.similarResults = [];
     this.similarError = "";
     this.similarLoading = false;
@@ -1140,6 +1160,31 @@ export class ArchivePanel extends Panel {
           </details>
         </div>
       </section>
+      <section id="archive-query-section" class="archive-query-section">
+        <div class="archive-query-head">
+          <h3>Поиск по архивам</h3>
+          <span id="archive-query-total" class="pill">—</span>
+        </div>
+        <div id="archive-query-error" class="error" hidden></div>
+        <form id="archive-query-form" class="archive-query-form">
+          <label class="field">Запрос
+            <input id="archive-query-q" autocomplete="off" placeholder="q: id / kind / facets">
+          </label>
+          <label class="field">Kind
+            <input id="archive-query-kind" autocomplete="off" placeholder="optional">
+          </label>
+          <label class="field">Архивы
+            <input id="archive-query-archives" autocomplete="off"
+              placeholder="arc-1, arc-2; пусто — active каталога">
+          </label>
+          <label class="checkbox"><input id="archive-query-include-deleted" type="checkbox"> include deleted</label>
+          <div class="setup-actions archive-query-actions">
+            <button type="submit" id="archive-query-save" class="primary small">Найти</button>
+          </div>
+        </form>
+        <div id="archive-query-hint" class="meta"></div>
+        <div id="archive-query-results" class="archive-query-results"></div>
+      </section>
       <div id="archive-body" class="archive-body">
         <div id="archive-list" class="cards" aria-live="polite"></div>
         <aside id="archive-detail" class="inspector" aria-label="Детали объекта" hidden></aside>
@@ -1207,6 +1252,10 @@ export class ArchivePanel extends Panel {
     this.root.querySelector("#archive-import-form")?.addEventListener("submit", (event) => {
       event.preventDefault();
       void this.importArchiveFromForm();
+    });
+    this.root.querySelector("#archive-query-form")?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void this.queryArchivesFromForm();
     });
   }
 
@@ -1458,6 +1507,15 @@ export class ArchivePanel extends Panel {
     if (!section) return;
     const total = this.root.querySelector("#archive-catalog-total");
     if (total) total.textContent = this.archiveCatalogAvailable ? String(this.archiveCatalogTotal) : "—";
+    const queryHint = this.root.querySelector("#archive-query-hint");
+    if (queryHint) {
+      const active = this.archiveCatalog
+        .filter((item) => (item.status || "active") === "active")
+        .map((item) => item.archive_id);
+      queryHint.textContent = active.length
+        ? `active архивы каталога: ${active.join(", ")}`
+        : "active архивы каталога не загружены";
+    }
     const filters = this.root.querySelector("#archive-catalog-filters");
     if (filters) filters.hidden = !this.archiveCatalogAvailable;
     const pagination = this.root.querySelector(".archive-catalog-pagination");
@@ -1753,6 +1811,109 @@ export class ArchivePanel extends Panel {
     } catch (problem) {
       this.showArchiveEditorError(archiveErrorMessage(problem, "Восстановление архива"));
       if (problem?.status === 409) await this.loadArchiveCatalog();
+    }
+  }
+
+  async queryArchivesFromForm() {
+    const value = (selector) => this.root?.querySelector(selector)?.value.trim() ?? "";
+    const q = value("#archive-query-q");
+    const kind = value("#archive-query-kind");
+    const rawArchives = value("#archive-query-archives");
+    const includeDeleted = Boolean(
+      this.root?.querySelector("#archive-query-include-deleted")?.checked,
+    );
+    let archives = rawArchives
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean);
+    if (archives.length === 0) {
+      archives = this.archiveCatalog
+        .filter((item) => (item.status || "active") === "active")
+        .map((item) => item.archive_id);
+    }
+    if (archives.length === 0) {
+      this.showArchiveQueryError("Поиск по архивам: укажи archive_id (нет active карточек)");
+      return;
+    }
+    this.showArchiveQueryError("");
+    this.archiveQueryLoading = true;
+    this.archiveQueryError = "";
+    this.archiveQueryResults = [];
+    this.showArchiveQueryError("");
+    this.renderArchiveQueryResults();
+    try {
+      const payload = await queryArchives({
+        archives,
+        kind: kind || null,
+        q: q || null,
+        includeDeleted,
+        limit: 50,
+        offset: 0,
+      });
+      this.archiveQueryResults = normalizeQueryItems(payload);
+      this.archiveQueryTotal = Number(payload?.total ?? this.archiveQueryResults.length) || 0;
+    } catch (problem) {
+      this.archiveQueryError = archiveErrorMessage(problem, "Поиск по архивам");
+      this.archiveQueryTotal = 0;
+      this.showArchiveQueryError(this.archiveQueryError);
+    } finally {
+      this.archiveQueryLoading = false;
+    }
+    this.renderArchiveQueryResults();
+  }
+
+  showArchiveQueryError(message) {
+    const error = this.root?.querySelector("#archive-query-error");
+    if (!error) return;
+    error.hidden = message === "";
+    error.textContent = message;
+  }
+
+  renderArchiveQueryResults() {
+    const box = this.root?.querySelector("#archive-query-results");
+    if (!box) return;
+    box.replaceChildren();
+    const total = this.root?.querySelector("#archive-query-total");
+    if (total) total.textContent = this.archiveQueryError ? "—" : String(this.archiveQueryTotal ?? 0);
+    if (this.archiveQueryError) return;
+    if (this.archiveQueryLoading) {
+      const loading = document.createElement("p");
+      loading.className = "muted";
+      loading.textContent = "Поиск…";
+      box.append(loading);
+      return;
+    }
+    if (this.archiveQueryResults.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "muted";
+      empty.textContent = "Ничего не найдено.";
+      box.append(empty);
+      return;
+    }
+    for (const item of this.archiveQueryResults) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "archive-query-hit";
+      row.dataset.entityId = item.id;
+      row.dataset.archiveId = item.archive_id ?? "";
+      const id = document.createElement("span");
+      id.className = "archive-query-id";
+      id.textContent = item.id;
+      const meta = document.createElement("span");
+      meta.className = "meta";
+      meta.textContent = [
+        `archive: ${item.archive_id ?? "—"}`,
+        `kind: ${item.kind ?? "—"}`,
+        item.object_ref ? String(item.object_ref) : null,
+        item.score != null ? `score: ${item.score}` : null,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      row.append(id, meta);
+      row.addEventListener("click", () => {
+        void this.openGraphEntity(item);
+      });
+      box.append(row);
     }
   }
 

@@ -43,6 +43,7 @@ import {
   refreshArchiveStats,
   similarArchiveEntities,
   restoreArchiveEntity,
+  queryArchives,
   queueSessionInbox,
   restoreArchive,
   normalizeRuntimeEvent,
@@ -88,6 +89,7 @@ import {
   normalizeInvocations,
   normalizeParticipants,
   normalizeNotes,
+  normalizeQueryItems,
   normalizeShellJobs,
   normalizeSimilarHits,
   normalizeTurnStatus,
@@ -1349,6 +1351,23 @@ test("archive catalog helpers normalize cards and errors", () => {
   assert.match(archiveErrorMessage({ status: 400, code: "archive_bundle_error" }, "Архив"), /archive_bundle_error/);
   assert.match(archiveErrorMessage({ status: 413 }, "Архив"), /413/);
   assert.match(archiveErrorMessage({ status: 405 }, "Архив"), /405/);
+  assert.match(archiveErrorMessage({ status: 403 }, "Архив"), /403/);
+  const queryItems = normalizeQueryItems({
+    items: [
+      {
+        id: "e-1",
+        archive_id: "arc-1",
+        kind: "hellen.session",
+        object_ref: "hellen://archive/arc-1/entity/e-1",
+        score: 0.5,
+      },
+      { archive_id: "arc-1" },
+    ],
+  });
+  assert.equal(queryItems.length, 1);
+  assert.equal(queryItems[0].id, "e-1");
+  assert.equal(queryItems[0].archive_id, "arc-1");
+  assert.equal(queryItems[0].score, 0.5);
   const hits = normalizeSimilarHits({
     hits: [
       { id: "e-2", archive_id: "arc-1", score: 0.8 },
@@ -1407,6 +1426,14 @@ test("archives API client list/get/create/update/delete/restore/stats", async ()
     await exportArchive("arc-1");
     await importArchive({ format: "hellen.archive.bundle", entities: [] }, "arc-2");
     await getEntityGraph("arc-1", "entity-1");
+    await queryArchives({
+      archives: ["arc-1", "arc-other"],
+      kind: "session",
+      q: "needle",
+      includeDeleted: true,
+      limit: 10,
+      offset: 0,
+    });
     assert.equal(
       calls[0].url,
       "/api/v1/archives?owner=alice&status=archived&favorite=true&title=alpha&sort_by=title&order=asc&limit=10&offset=20",
@@ -1459,6 +1486,16 @@ test("archives API client list/get/create/update/delete/restore/stats", async ()
     });
     assert.equal(calls[14].url, "/api/v1/archives/arc-1/entities/entity-1/graph");
     assert.equal(calls[14].options.method, "GET");
+    assert.equal(calls[15].url, "/api/v1/query");
+    assert.equal(calls[15].options.method, "POST");
+    assert.deepEqual(JSON.parse(calls[15].options.body), {
+      archives: ["arc-1", "arc-other"],
+      kind: "session",
+      q: "needle",
+      include_deleted: true,
+      limit: 10,
+      offset: 0,
+    });
   } finally {
     globalThis.fetch = previousFetch;
   }

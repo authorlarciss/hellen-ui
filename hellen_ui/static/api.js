@@ -218,6 +218,25 @@ export async function importArchive(bundle, targetArchiveId) {
   });
 }
 
+export async function queryArchives({
+  archives = [],
+  kind = null,
+  q = null,
+  includeDeleted = false,
+  limit = 50,
+  offset = 0,
+} = {}) {
+  const body = {
+    archives: Array.isArray(archives) ? archives : [],
+    include_deleted: Boolean(includeDeleted),
+    limit,
+    offset,
+  };
+  if (kind) body.kind = kind;
+  if (q) body.q = q;
+  return request("/api/v1/query", { method: "POST", body });
+}
+
 export async function getEntityGraph(archiveId, entityId) {
   return request(
     `/api/v1/archives/${encodeURIComponent(archiveId)}/entities/${encodeURIComponent(entityId)}/graph`,

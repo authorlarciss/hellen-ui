@@ -868,6 +868,78 @@ class FakeRuntime(BaseHTTPRequestHandler):
         if path == "/api/v1/archives/arc-empty/stats/refresh":
             self._json(409, {"code": "archive_empty", "message": "archive has no active entities"})
             return
+        if path in {"/api/v1/query", "/api/v1/archives/query"}:
+            archives = body.get("archives", [])
+            if not isinstance(archives, list) or not archives:
+                self._json(400, {"code": "bad_request", "message": "archives required"})
+                return
+            if "forbidden" in archives:
+                self._json(403, {"code": "forbidden", "message": "archive is not allowed"})
+                return
+            if "missing" in archives:
+                self._json(404, {"code": "archive_not_found", "message": "archive not found"})
+                return
+            include_deleted = bool(body.get("include_deleted", False))
+            q = body.get("q")
+            kind = body.get("kind")
+            items = []
+            if (
+                "arc-1" in archives
+                and q in (None, "", "needle", "scoped")
+                and kind in (None, "", "session", "hellen.session")
+            ):
+                items.append(
+                    {
+                        "id": "scoped-1",
+                        "kind": "hellen.session",
+                        "archive_id": "arc-1",
+                        "rev": 1,
+                        "deleted": "scoped-1" in FakeRuntime.archive_deleted,
+                        "updated_at": "2026-12-26T00:00:00+00:00",
+                        "facets": {"text": [{"kind": "text", "value": "needle"}]},
+                        "object_ref": "hellen://archive/arc-1/entity/scoped-1",
+                        "ref": "hellen://archive/arc-1/entity/scoped-1",
+                    }
+                )
+            if (
+                "arc-other" in archives
+                and q in (None, "", "needle", "external", "ext-parent")
+                and kind in (None, "", "session", "hellen.session")
+            ):
+                items.append(
+                    {
+                        "id": "ext-parent",
+                        "kind": "hellen.session",
+                        "archive_id": "arc-other",
+                        "rev": 1,
+                        "deleted": False,
+                        "updated_at": "2026-12-26T00:00:11+00:00",
+                        "facets": {"text": [{"kind": "text", "value": "external parent"}]},
+                        "object_ref": "hellen://archive/arc-other/entity/ext-parent",
+                        "ref": "hellen://archive/arc-other/entity/ext-parent",
+                    }
+                )
+            if not include_deleted:
+                items = [item for item in items if not item["deleted"]]
+            limit = int(body.get("limit", 50))
+            offset = int(body.get("offset", 0))
+            page = items[offset : offset + limit]
+            self._json(
+                200,
+                {
+                    "archives": archives,
+                    "items": page,
+                    "entities": page,
+                    "count": len(page),
+                    "total": len(items),
+                    "limit": limit,
+                    "offset": offset,
+                    "include_deleted": include_deleted,
+                    "kind": kind,
+                    "q": q,
+                },
+            )
+            return
         if path == "/api/v1/archives/import":
             target = str(body.get("target_archive_id", "")).strip()
             if not target:

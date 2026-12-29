@@ -515,3 +515,34 @@ def test_archive_graph_cross_archive_click(browser: GeckoDriver, ui: Any) -> Non
     browser.wait_for(
         "document.querySelector('#archive-context')?.textContent?.includes('arc-other')"
     )
+
+
+def test_archive_cross_archive_query_opens_entity(browser: GeckoDriver, ui: Any) -> None:
+    _open_app(browser, ui)
+    assert browser.execute(_click_js('[data-mode="archive"]')) is True
+    browser.wait_for("document.querySelectorAll('.archive-catalog-card').length > 0")
+    assert (
+        browser.execute(
+            "const q = document.querySelector('#archive-query-q');"
+            "const archives = document.querySelector('#archive-query-archives');"
+            "if (!q || !archives) return false;"
+            "q.value = 'needle';"
+            "archives.value = 'arc-1, arc-other';"
+            "document.querySelector('#archive-query-form').requestSubmit();"
+            "return true;"
+        )
+        is True
+    )
+    browser.wait_for("document.querySelectorAll('.archive-query-hit').length >= 2")
+    text = browser.execute(
+        "return document.querySelector('#archive-query-results')?.textContent || '';"
+    )
+    assert "arc-other" in str(text)
+    assert "ext-parent" in str(text)
+    assert browser.execute(_click_js('.archive-query-hit[data-entity-id="ext-parent"]')) is True
+    browser.wait_for(
+        "document.querySelector('#archive-detail h3')?.textContent?.includes('ext-parent')"
+    )
+    browser.wait_for(
+        "document.querySelector('#archive-context')?.textContent?.includes('arc-other')"
+    )

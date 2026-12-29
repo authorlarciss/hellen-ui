@@ -620,6 +620,14 @@ def test_stage_a_shell_wiring() -> None:
     assert "openGraphEntity" in panels
     assert "archive-graph" in panels
     assert "archive-graph-ref" in panels
+    assert "queryArchives" in api_js and "queryArchives" in panels
+    assert "normalizeQueryItems" in panels
+    assert "queryArchivesFromForm" in panels
+    assert "archive-query-section" in panels
+    assert "archive-query-form" in panels
+    assert "archive-query-results" in panels
+    assert "archive-query-hit" in panels
+    assert "archive-query-section" in read("style.css")
     assert "Graph · parents:" in panels
     assert "archive-graph" in read("style.css")
     assert "archive_empty" in panels
