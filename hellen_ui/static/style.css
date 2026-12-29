@@ -1727,3 +1727,4 @@ body:not(.agent-mode) .params > .approval { display: none !important; }
 .archive-card-wrap { display: grid; gap: 4px; min-width: 0; }
 .archive-card-wrap .archive-card { width: 100%; }
 .archive-entity-restore { justify-self: start; }
+.archive-entity-delete { justify-self: start; color: var(--bad); border-color: var(--bad-line); }

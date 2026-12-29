@@ -144,6 +144,15 @@ export async function restoreArchive(archiveId, expectedRev) {
   });
 }
 
+export async function deleteArchiveEntity(archiveId, entityId, expectedRev = null) {
+  const body = {};
+  if (Number.isInteger(expectedRev) && expectedRev >= 0) body.expected_rev = expectedRev;
+  return request(
+    `/api/v1/archives/${encodeURIComponent(archiveId)}/entities/${encodeURIComponent(entityId)}`,
+    { method: "DELETE", body },
+  );
+}
+
 export async function restoreArchiveEntity(archiveId, entityId, expectedRev = null) {
   const body = {};
   if (Number.isInteger(expectedRev) && expectedRev >= 0) body.expected_rev = expectedRev;

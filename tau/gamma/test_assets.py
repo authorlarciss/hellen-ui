@@ -612,6 +612,12 @@ def test_stage_a_shell_wiring() -> None:
     assert "restoreObject" in panels
     assert "refreshDetailAfterRestore" in panels
     assert "archive-entity-restore" in panels
+    assert "deleteArchiveEntity" in api_js and "deleteArchiveEntity" in panels
+    assert "deleteObject" in panels
+    assert "archive-entity-delete" in panels
+    assert "reference_in_use" in panels
+    assert "entity_conflict" in panels
+    assert "archive-entity-delete" in read("style.css")
     assert "archive-card-wrap" in read("style.css")
     assert "archive-head-meta" in read("style.css")
     assert "applyFilters" in panels

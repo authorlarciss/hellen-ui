@@ -13,6 +13,7 @@ import {
   createSessionCompaction,
   createSessionNote,
   deleteArchive,
+  deleteArchiveEntity,
   debounce,
   denyAgentApproval,
   getAgentApproval,
@@ -1323,6 +1324,10 @@ test("archive catalog helpers normalize cards and errors", () => {
   assert.match(archiveErrorMessage({ status: 409 }, "Архив"), /409/);
   assert.match(archiveErrorMessage({ status: 404 }, "Архив"), /404/);
   assert.match(archiveErrorMessage({ status: 403 }, "Архив"), /403/);
+  assert.match(archiveErrorMessage({ status: 409, code: "reference_in_use" }, "Архив"), /reference_in_use/);
+  assert.match(archiveErrorMessage({ status: 409, code: "entity_conflict" }, "Архив"), /entity_conflict/);
+  assert.match(archiveErrorMessage({ status: 404, code: "entity_not_found" }, "Архив"), /404/);
+  assert.match(archiveErrorMessage({ status: 503 }, "Архив"), /503/);
   assert.equal(formatBytes(1024), "1.0 KiB");
   assert.equal(formatBytes(10), "10 B");
 });
@@ -1362,6 +1367,7 @@ test("archives API client list/get/create/update/delete/restore/stats", async ()
       offset: 20,
     });
     await restoreArchiveEntity("arc-1", "entity-1", 5);
+    await deleteArchiveEntity("arc-1", "entity-2", 6);
     assert.equal(
       calls[0].url,
       "/api/v1/archives?owner=alice&status=archived&favorite=true&title=alpha&sort_by=title&order=asc&limit=10&offset=20",
@@ -1391,6 +1397,9 @@ test("archives API client list/get/create/update/delete/restore/stats", async ()
     );
     assert.equal(calls[8].options.method, "POST");
     assert.equal(JSON.parse(calls[8].options.body).expected_rev, 5);
+    assert.equal(calls[9].url, "/api/v1/archives/arc-1/entities/entity-2");
+    assert.equal(calls[9].options.method, "DELETE");
+    assert.equal(JSON.parse(calls[9].options.body).expected_rev, 6);
   } finally {
     globalThis.fetch = previousFetch;
   }

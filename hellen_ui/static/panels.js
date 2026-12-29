@@ -13,6 +13,7 @@ import {
   createRole,
   debounce,
   deleteArchive,
+  deleteArchiveEntity,
   denyAgentApproval,
   getAgentApproval,
   getArchive,
@@ -665,7 +666,11 @@ export function archiveErrorMessage(problem, action = "Архив") {
   const status = problem?.status;
   const code = problem?.code;
   if (status === 403 || code === "forbidden") return `${action}: нет прав (403)`;
-  if (status === 404 || code === "archive_not_found") return `${action}: не найдено (404)`;
+  if (status === 404 || code === "archive_not_found" || code === "entity_not_found") {
+    return `${action}: не найдено (404)`;
+  }
+  if (code === "reference_in_use") return `${action}: reference_in_use (409)`;
+  if (code === "entity_conflict") return `${action}: entity_conflict (409)`;
   if (status === 409 || code === "archive_conflict" || code === "archive_exists") {
     return `${action}: конфликт rev/архива (409)`;
   }
@@ -1755,7 +1760,18 @@ export class ArchivePanel extends Panel {
     const wrapper = document.createElement("div");
     wrapper.className = "archive-card-wrap";
     wrapper.append(article);
-    if (entity.deleted && this.currentArchiveId) {
+    if (this.currentArchiveId && !entity.deleted) {
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "ghost small archive-entity-delete";
+      remove.dataset.entityId = entity.id;
+      remove.textContent = "Delete";
+      remove.title = `Удалить объект ${entity.id}`;
+      remove.addEventListener("click", () => {
+        void this.deleteObject(entity);
+      });
+      wrapper.append(remove);
+    } else if (entity.deleted && this.currentArchiveId) {
       const restore = document.createElement("button");
       restore.type = "button";
       restore.className = "ghost small archive-entity-restore";
@@ -1775,6 +1791,33 @@ export class ArchivePanel extends Panel {
     if (!error) return;
     error.hidden = message === "";
     error.textContent = message;
+  }
+
+  async deleteObject(entity) {
+    const archiveId =
+      this.currentArchiveId ??
+      this.selectedArchive?.archive_id ??
+      entity.archive_id;
+    if (!archiveId || !entity?.id) return;
+    const expectedRev = Number.isInteger(entity.rev) ? entity.rev : null;
+    this.showArchiveError("");
+    try {
+      const payload = await deleteArchiveEntity(archiveId, entity.id, expectedRev);
+      const deleted = payload?.entity ?? payload;
+      this.context?.status?.(`объект ${entity.id} удалён`);
+      const wasSelected = this.selected?.id === entity.id;
+      await this.loadObjectList();
+      if (wasSelected) {
+        this.selected = { ...entity, ...deleted, deleted: true };
+        this.selectedDetail = deleted;
+        this.renderContextPanel();
+        this.refreshDetailAfterRestore(deleted);
+      }
+    } catch (problem) {
+      const message = archiveErrorMessage(problem, `Delete ${entity.id}`);
+      if (problem?.status === 409) await this.loadObjectList();
+      this.showArchiveError(message);
+    }
   }
 
   async restoreObject(entity) {
