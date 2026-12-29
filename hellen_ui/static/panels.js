@@ -2736,6 +2736,7 @@ export class EditorPanel extends Panel {
       return;
     }
     const wasOpen = this.file?.path === source;
+    const openPathBefore = this.file?.path ?? null;
     const warning = this.discardDirtyForPath(source);
     this.saving = true;
     this.renderEditorEntryActions();
@@ -2754,12 +2755,10 @@ export class EditorPanel extends Panel {
       await this.loadWorkspace(nextPath);
       if (wasOpen) {
         await this.openWorkspaceFile(destination);
-      } else if (this.file?.path?.startsWith(`${source}/`)) {
-        this.file = {
-          ...this.file,
-          path: `${destination}${this.file.path.slice(source.length)}`,
-        };
-        this.renderEditorFileMeta();
+      } else if (openPathBefore?.startsWith(`${source}/`)) {
+        await this.openWorkspaceFile(
+          `${destination}${openPathBefore.slice(source.length)}`,
+        );
       }
       this.saving = false;
       this.status = "saved";
