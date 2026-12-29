@@ -229,18 +229,23 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 },
             )
             return
-        if path == "/api/v1/archives/arc-1/entities/scoped-1/graph":
+        if path in {
+            "/api/v1/archives/arc-1/entities/scoped-1/graph",
+            "/api/v1/archives/arc-1/entities/scoped-ref/graph",
+        }:
+            graph_entity_id = path.split("/")[-2]
             ref_parent = "hellen://archive/arc-1/entity/scoped-ref"
             ref_child = "hellen://archive/arc-1/entity/scoped-2"
+            ref_self = f"hellen://archive/arc-1/entity/{graph_entity_id}"
             self._json(
                 200,
                 {
                     "archive_id": "arc-1",
-                    "id": "scoped-1",
-                    "entity_id": "scoped-1",
+                    "id": graph_entity_id,
+                    "entity_id": graph_entity_id,
                     "kind": "hellen.session",
-                    "object_ref": "hellen://archive/arc-1/entity/scoped-1",
-                    "ref": "hellen://archive/arc-1/entity/scoped-1",
+                    "object_ref": ref_self,
+                    "ref": ref_self,
                     "parents": [
                         {
                             "id": "scoped-ref",
@@ -292,6 +297,15 @@ class FakeRuntime(BaseHTTPRequestHandler):
                             "deleted": False,
                             "updated_at": "2026-12-26T00:00:00+00:00",
                             "facets": {"text": [{"kind": "text", "value": "referenced"}]},
+                        },
+                        {
+                            "id": "scoped-2",
+                            "kind": "hellen.session",
+                            "archive_id": "arc-1",
+                            "rev": 1,
+                            "deleted": False,
+                            "updated_at": "2026-12-26T00:00:00+00:00",
+                            "facets": {"text": [{"kind": "text", "value": "child entity"}]},
                         },
                     ],
                     "items": [
@@ -1245,6 +1259,8 @@ class FakeRuntime(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(length) or b"{}")
         path = urlsplit(self.path).path
         if path == "/api/v1/sessions/s-1/workspace/file":
+            query = parse_qs(urlsplit(self.path).query)
+            requested = (query.get("path") or ["notes.txt"])[0] or "notes.txt"
             content = str(body.get("content", ""))
             if FakeRuntime.workspace_conflict_next:
                 FakeRuntime.workspace_conflict_next = False
@@ -1260,6 +1276,16 @@ class FakeRuntime(BaseHTTPRequestHandler):
                     {"code": "sha256_conflict", "message": "workspace file sha256 conflict"},
                 )
                 return
+            name = requested.rsplit("/", 1)[-1]
+            if not any(entry["name"] == name for entry in FakeRuntime.workspace_entries):
+                FakeRuntime.workspace_entries.append(
+                    {
+                        "name": name,
+                        "type": "file",
+                        "size": len(content.encode()),
+                        "readable": True,
+                    }
+                )
             FakeRuntime.workspace_content = content
             FakeRuntime.workspace_sha = "c" * 64
             self._json(
@@ -1267,7 +1293,7 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 {
                     "session_id": "s-1",
                     "root": "/work",
-                    "path": "notes.txt",
+                    "path": requested,
                     "size": len(content.encode()),
                     "sha256": FakeRuntime.workspace_sha,
                     "encoding": "utf-8",

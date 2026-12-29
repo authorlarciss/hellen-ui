@@ -322,3 +322,75 @@ def test_archive_import_form_success_and_error(
     browser.wait_for(
         "document.querySelector('#archive-editor-title')?.textContent?.includes('Imported archive')"
     )
+
+
+def test_archive_graph_click_opens_entity_detail(browser: GeckoDriver, ui: Any) -> None:
+    _open_app(browser, ui)
+    assert browser.execute(_click_js('[data-mode="archive"]')) is True
+    browser.wait_for("document.querySelectorAll('.archive-catalog-card').length > 0")
+    assert browser.execute(_click_js(".archive-catalog-card")) is True
+    browser.wait_for(
+        "document.querySelector('.archive-card[data-entity-id=\"scoped-1\"]') !== null"
+    )
+    assert browser.execute(_click_js('.archive-card[data-entity-id="scoped-1"]')) is True
+    browser.wait_for(
+        "document.querySelector('#archive-detail h3')?.textContent?.includes('scoped-1')"
+    )
+    browser.wait_for(
+        "document.querySelector('.archive-graph-ref[data-entity-id=\"scoped-ref\"]') !== null"
+    )
+    assert browser.execute(_click_js('.archive-graph-ref[data-entity-id="scoped-ref"]')) is True
+    browser.wait_for(
+        "document.querySelector('#archive-detail h3')?.textContent?.includes('scoped-ref')"
+    )
+    browser.wait_for(
+        "document.querySelector('.archive-graph-ref[data-entity-id=\"scoped-2\"]') !== null"
+    )
+    assert browser.execute(_click_js('.archive-graph-ref[data-entity-id="scoped-2"]')) is True
+    browser.wait_for(
+        "document.querySelector('#archive-detail h3')?.textContent?.includes('scoped-2')"
+    )
+
+
+def test_similar_hit_click_opens_entity_detail(browser: GeckoDriver, ui: Any) -> None:
+    _open_app(browser, ui)
+    assert browser.execute(_click_js('[data-mode="archive"]')) is True
+    browser.wait_for("document.querySelectorAll('.archive-catalog-card').length > 0")
+    assert browser.execute(_click_js(".archive-catalog-card")) is True
+    browser.wait_for(
+        "document.querySelector('.archive-card[data-entity-id=\"scoped-1\"]') !== null"
+    )
+    assert browser.execute(_click_js('.archive-card[data-entity-id="scoped-1"]')) is True
+    browser.wait_for("document.querySelector('#archive-similar') !== null")
+    assert browser.execute(_click_js("#archive-similar")) is True
+    browser.wait_for(
+        "document.querySelector('.archive-similar-hit[data-entity-id=\"scoped-2\"]') !== null"
+    )
+    assert browser.execute(_click_js('.archive-similar-hit[data-entity-id="scoped-2"]')) is True
+    browser.wait_for(
+        "document.querySelector('#archive-detail h3')?.textContent?.includes('scoped-2')"
+    )
+
+
+def test_editor_new_file_creates_empty_and_opens(browser: GeckoDriver, ui: Any) -> None:
+    _open_app(browser, ui)
+    assert browser.execute(_click_js('[data-mode="editor"]')) is True
+    browser.wait_for("document.querySelector('#editor-session')?.options?.length > 0")
+    browser.wait_for(
+        "document.querySelectorAll('#editor-workspace-list .workspace-entry').length > 0"
+    )
+    assert (
+        browser.execute(
+            "const input = document.querySelector('#editor-new-name');"
+            "if (!input) return false; input.value = 'new-empty.txt'; return true;"
+        )
+        is True
+    )
+    assert browser.execute(_click_js("#editor-new-file")) is True
+    browser.wait_for(
+        "document.querySelector('.workspace-entry[data-entry-name=\"new-empty.txt\"]') !== null"
+    )
+    browser.wait_for(
+        "document.querySelector('#editor-file-path')?.textContent?.includes('new-empty.txt')"
+    )
+    browser.wait_for("document.querySelector('#editor-file-content')?.value === ''")
