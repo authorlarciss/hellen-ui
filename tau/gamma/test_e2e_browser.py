@@ -547,3 +547,78 @@ def test_archive_cross_archive_query_opens_entity(browser: GeckoDriver, ui: Any)
     browser.wait_for(
         "document.querySelector('#archive-context')?.textContent?.includes('arc-other')"
     )
+
+
+def test_agent_mode_select_session_and_send_message(browser: GeckoDriver, ui: Any) -> None:
+    _open_app(browser, ui)
+    browser.wait_for("document.querySelector('.chat-item[data-session-id=\"s-1\"]') !== null")
+    assert browser.execute(_click_js('.chat-item[data-session-id="s-1"]')) is True
+    browser.wait_for("document.querySelector('#agent-input')?.disabled === false")
+    assert (
+        browser.execute(
+            "const input = document.querySelector('#agent-input');"
+            "if (!input) return false; input.value = 'hello';"
+            "input.dispatchEvent(new Event('input', { bubbles: true })); return true;"
+        )
+        is True
+    )
+    assert browser.execute(_click_js("#agent-send")) is True
+    browser.wait_for(
+        "document.querySelector('#agent-messages')?.textContent?.includes('echo: hello')"
+    )
+    browser.wait_for(
+        "document.querySelector('#agent-messages .message.user')?.textContent?.includes('hello')"
+    )
+    browser.wait_for(
+        "document.querySelector('#agent-messages .message.agent')"
+        "?.textContent?.includes('echo: hello')"
+    )
+    _, runtime = ui
+    assert any(
+        str(item.get("path", "")).endswith("/api/v1/sessions/s-1/messages/stream")
+        for item in runtime.RequestHandlerClass.posts
+    )
+
+
+def test_settings_mode_right_panel_and_forms_loaded(browser: GeckoDriver, ui: Any) -> None:
+    _open_app(browser, ui)
+    assert browser.execute(_click_js("#settings-link")) is True
+    browser.wait_for("document.querySelector('#settings-screen')?.hidden === false")
+    browser.wait_for("document.querySelector('#session-panel')?.getBoundingClientRect().width > 0")
+    browser.wait_for(
+        "document.querySelector('#settings-context-section') !== null && "
+        "getComputedStyle(document.querySelector('#settings-context-section')).display !== 'none'"
+    )
+    browser.wait_for(
+        "document.querySelector('#role-editor-select')?.options?.length > 0 && "
+        "document.querySelector('#role-editor-select')?.value === 'role-dev'"
+    )
+    browser.wait_for(
+        "document.querySelector('#model-settings-form') !== null && "
+        "document.querySelector('#model-name')?.value === 'm1'"
+    )
+    browser.wait_for(
+        "document.querySelector('#model-settings-status')"
+        "?.textContent?.includes('configured: true')"
+    )
+
+
+def test_notes_panel_create_note(browser: GeckoDriver, ui: Any) -> None:
+    _open_app(browser, ui)
+    browser.wait_for("document.querySelector('#note-create-form') !== null")
+    assert (
+        browser.execute(
+            "const input = document.querySelector('#note-create-text');"
+            "if (!input) return false; input.value = 'e2e note';"
+            "input.dispatchEvent(new Event('input', { bubbles: true })); return true;"
+        )
+        is True
+    )
+    assert (
+        browser.execute(
+            "const form = document.querySelector('#note-create-form');"
+            "if (!form) return false; form.requestSubmit(); return true;"
+        )
+        is True
+    )
+    browser.wait_for("document.querySelector('#session-notes')?.textContent?.includes('e2e note')")

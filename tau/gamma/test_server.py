@@ -23,6 +23,7 @@ class FakeRuntime(BaseHTTPRequestHandler):
     posts: list[dict[str, Any]] = []
     archive_deleted: set[str] = set()
     archive_card: dict[str, Any] = {}
+    notes: list[dict[str, Any]] = []
     workspace_content = "Hello\nмир\n"
     workspace_sha = "b" * 64
     workspace_conflict_next = False
@@ -555,26 +556,14 @@ class FakeRuntime(BaseHTTPRequestHandler):
             )
             return
         if path == "/api/v1/sessions/s-1/notes":
-            note = {
-                "id": "note-1",
-                "note_id": "note-1",
-                "session_id": "s-1",
-                "text": "shared note",
-                "author": "user",
-                "owner": "shared",
-                "participant_id": None,
-                "visibility": "shared",
-                "supersedes": None,
-                "created_at": "2026-12-26T00:00:00+00:00",
-                "updated_at": "2026-12-26T00:00:00+00:00",
-            }
+            notes = [dict(item) for item in FakeRuntime.notes]
             self._json(
                 200,
                 {
                     "session_id": "s-1",
-                    "notes": [note],
-                    "items": [note],
-                    "count": 1,
+                    "notes": notes,
+                    "items": notes,
+                    "count": len(notes),
                     "active_only": True,
                 },
             )
@@ -1046,9 +1035,10 @@ class FakeRuntime(BaseHTTPRequestHandler):
             if not text:
                 self._json(400, {"code": "bad_request", "message": "text is required"})
                 return
+            note_id = f"note-{len(FakeRuntime.notes) + 1}"
             note = {
-                "id": "note-2",
-                "note_id": "note-2",
+                "id": note_id,
+                "note_id": note_id,
                 "session_id": "s-1",
                 "text": text,
                 "author": body.get("author", "user"),
@@ -1060,6 +1050,7 @@ class FakeRuntime(BaseHTTPRequestHandler):
                 "created_at": "2026-12-26T00:00:01+00:00",
                 "updated_at": "2026-12-26T00:00:01+00:00",
             }
+            FakeRuntime.notes.append(note)
             self._json(201, {**note, "note": dict(note), "item": dict(note)})
             return
         if path == "/api/v1/sessions/s-1/notes/note-1/revise":

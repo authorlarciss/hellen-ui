@@ -23,6 +23,21 @@ def ui() -> Any:
     FakeRuntime.workspace_content = "Hello\nмир\n"
     FakeRuntime.workspace_sha = "b" * 64
     FakeRuntime.workspace_conflict_next = False
+    FakeRuntime.notes = [
+        {
+            "id": "note-1",
+            "note_id": "note-1",
+            "session_id": "s-1",
+            "text": "shared note",
+            "author": "user",
+            "owner": "shared",
+            "participant_id": None,
+            "visibility": "shared",
+            "supersedes": None,
+            "created_at": "2026-12-26T00:00:00+00:00",
+            "updated_at": "2026-12-26T00:00:00+00:00",
+        }
+    ]
     FakeRuntime.archive_card = {
         "archive_id": "arc-1",
         "id": "arc-1",
