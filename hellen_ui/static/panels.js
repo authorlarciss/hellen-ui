@@ -3365,17 +3365,9 @@ export class AgentPanel extends Panel {
         <section class="params-section mode-only editor-only" id="editor-context-section">
           <div class="params-head">
             <h3>Редактор</h3>
-            <span class="pill">placeholder</span>
+            <span class="pill" id="editor-context-summary">—</span>
           </div>
-          <div id="editor-context">
-            <p class="muted">Workspace не выбран. Файлы и заметки коллекций появятся после подключения редактора.</p>
-            <dl class="param-rows">
-              <div class="param-row"><dt>Режим</dt><dd>editor</dd></div>
-              <div class="param-row"><dt>Файл</dt><dd>не открыт</dd></div>
-              <div class="param-row"><dt>Workspace</dt><dd>не выбран</dd></div>
-              <div class="param-row"><dt>Статус</dt><dd>placeholder</dd></div>
-            </dl>
-          </div>
+          <div id="editor-context"></div>
         </section>
         <section class="params-section mode-only settings-only" id="settings-context-section">
           <div class="params-head">
